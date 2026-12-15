@@ -18,7 +18,7 @@ pub fn installed() -> bool {
 
 /// Create the status item. Must run on the main thread (`on_ready`).
 pub fn install_tray(me: AppHandle<Bar>) {
-    let spec = TraySpec::new("dev.agenttower.bar", "", icon()).tooltip("Winktower").menu(vec![
+    let spec = TraySpec::new("dev.agenttower.bar", "", icon(false)).tooltip("Winktower").menu(vec![
         TrayItem::action("open", "Open Winktower"),
         TrayItem::action("settings", "Settings…"),
         TrayItem::Separator,
@@ -43,9 +43,10 @@ pub fn install_tray(me: AppHandle<Bar>) {
     }
 }
 
-/// Number next to the icon while requests wait; nothing otherwise.
+/// While requests wait, their number next to a wide-awake robot; otherwise it just winks.
 pub fn set_count(n: usize) {
     if let Some(t) = TRAY.get() {
+        let _ = t.set_icon(icon(n > 0));
         t.set_title(if n > 0 { n.to_string() } else { String::new() });
         t.set_tooltip(match n {
             0 => "Winktower".to_string(),
@@ -101,8 +102,9 @@ pub fn place(me: &AppHandle<Bar>, height: f32) {
     );
 }
 
-/// 18pt template glyph (36 px @2x): the control tower from `assets/tower-glyph.svg`,
+/// 18pt template glyph (36 px @2x): `assets/tower-glyph.svg` or `tower-awake.svg`,
 /// rasterized to raw RGBA by `scripts/icons.sh`.
-fn icon() -> TrayIcon {
-    TrayIcon::rgba(36, 36, include_bytes!("../assets/tray-36.rgba").to_vec()).template(true)
+fn icon(awake: bool) -> TrayIcon {
+    let pixels: &[u8] = if awake { include_bytes!("../assets/tray-awake.rgba") } else { include_bytes!("../assets/tray-glyph.rgba") };
+    TrayIcon::rgba(36, 36, pixels.to_vec()).template(true)
 }

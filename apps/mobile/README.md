@@ -15,7 +15,7 @@ charge; this is a remote control for it. iOS and Android (Expo, expo-router).
    Stop with `tailscale serve reset`. **Never** use `tailscale funnel` (public internet) or
    `tailscale serve --tcp` / `--tls-terminated-tcp` (raw forwarding makes remote requests look
    local and skips authentication).
-3. **Pair:** on the Mac, Winktower → Settings → Devices → *Pair new device*. In the phone app
+3. **Pair:** on the Mac, Winktower → Settings → Devices → *Pair a phone*. In the phone app
    enter the address and the 6-digit code, or open the copied `winktower://` link on the phone.
    Codes work once, last 5 minutes and die after 5 wrong guesses.
 

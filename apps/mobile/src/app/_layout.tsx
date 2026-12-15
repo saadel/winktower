@@ -6,7 +6,7 @@ import { useEffect } from 'react';
 import { useColorScheme } from 'react-native';
 
 import '../push';
-import { useColors } from '../ui';
+import { NIGHT, useColors } from '../ui';
 
 export default function Layout() {
   // Tapping a push opens the request. It only shows it: answering still takes a press.
@@ -23,13 +23,13 @@ export default function Layout() {
   const theme = { ...base, colors: { ...base.colors, background: c.bg, card: c.bg, text: c.text, border: c.border, primary: c.blue } };
   return (
     <ThemeProvider value={theme}>
-      <Stack screenOptions={{ headerShadowVisible: false, headerBackButtonDisplayMode: 'minimal' }}>
+      <Stack screenOptions={{ headerShadowVisible: false, headerStyle: { backgroundColor: NIGHT }, headerTintColor: '#FFFFFF', headerBackButtonDisplayMode: 'minimal' }}>
         <Stack.Screen name="index" options={{ title: 'Winktower' }} />
         <Stack.Screen name="pair" options={{ title: 'Pair with your Mac' }} />
         <Stack.Screen name="settings" options={{ title: 'Settings' }} />
         <Stack.Screen name="approval/[id]" options={{ title: '' }} />
       </Stack>
-      <StatusBar style="auto" />
+      <StatusBar style="light" />
     </ThemeProvider>
   );
 }

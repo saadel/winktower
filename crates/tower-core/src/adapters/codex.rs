@@ -1,8 +1,7 @@
 //! Codex — command hooks only, so the hook is a `curl` that forwards stdin here.
-//! Docs: https://developers.openai.com/codex/hooks
+//! Docs: https://learn.chatgpt.com/docs/hooks
 //!
-//! UNTESTED against a live Codex: field names follow the docs (learn.chatgpt.com/docs/hooks),
-//! which mirror Claude Code's. Codex rejects `updatedInput` / `updatedPermissions`, so we only
+//! Checked against Codex 0.178. Fields mirror Claude Code's. Codex rejects `updatedInput` / `updatedPermissions`, so we only
 //! ever send a bare allow/deny.
 
 use serde_json::Value;

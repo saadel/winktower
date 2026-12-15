@@ -3,11 +3,11 @@ import { useCallback, useEffect, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 
 import { answerRequest } from '../answer';
-import { AGENT_LABEL, Approval, Decision, getCreds, headline, PRIORITY, questionsOf, Session, SessionState } from '../api';
+import { AGENT_LABEL, Approval, Decision, getCreds, headline, PRIORITY, questionsOf, Session, SessionState, Snapshot } from '../api';
 import { DenySheet } from '../DenySheet';
 import { registerPush } from '../push';
 import { QuestionForm } from '../QuestionForm';
-import { ago, Button, Group, styles, tilde, useColors, useNow } from '../ui';
+import { ago, Button, Group, Logo, Scene, styles, tilde, useColors, useNow } from '../ui';
 import { forget, refresh, useTower } from '../useTower';
 
 const STATE: Record<SessionState, string> = {
@@ -27,6 +27,22 @@ export default function Home() {
   if (paired === undefined) return null;
   // Keyed by the token: pairing again starts over with the new one.
   return paired ? <List key={paired} /> : <Redirect href="/pair" />;
+}
+
+/** How things are, in a glance. */
+function scene(snapshot: Snapshot | null, trouble: 'unpaired' | 'unreachable' | null, since: string): Parameters<typeof Scene>[0] {
+  if (trouble === 'unpaired') return { mood: 'lost', title: 'No longer paired', detail: 'This phone’s access was removed on the Mac.' };
+  if (trouble) return { mood: 'lost', title: 'Can’t reach your Mac', detail: `Is it awake, with Tailscale on here and there? Still trying.${snapshot ? ` Last heard: ${since}.` : ''}` };
+  if (!snapshot) return { mood: 'watching', title: 'Finding your Mac…' };
+  const projects = (state: SessionState) => [...new Set(snapshot.sessions.filter((s) => s.state === state).map((s) => s.project))];
+  const asking = snapshot.approvals.length;
+  const yours = projects('waiting_for_input');
+  const working = projects('working');
+  const busy = working.length > 0 ? `Working in ${working.join(', ')}.` : undefined;
+  if (asking) return { mood: 'alert', title: asking === 1 ? `${snapshot.approvals[0].project} needs you` : `${asking} requests need you`, detail: busy };
+  if (yours.length) return { mood: 'watching', title: yours.length === 1 ? `Your turn in ${yours[0]}` : `Your turn in ${yours.length} projects`, detail: busy };
+  if (working.length) return { mood: 'watching', title: 'Hard at work', detail: `${busy} Nothing needs you.` };
+  return { mood: 'asleep', title: 'All quiet', detail: 'I’ll wake up when an agent needs you.' };
 }
 
 function List() {
@@ -50,7 +66,7 @@ function List() {
       <Stack.Screen
         options={{
           headerRight: () => (
-            <Link href="/settings" style={{ color: c.blue, fontSize: 17, padding: 8 }}>Settings</Link>
+            <Link href="/settings" style={{ color: '#FFFFFF', fontSize: 17, padding: 8 }}>Settings</Link>
           ),
         }}
       />
@@ -59,20 +75,9 @@ function List() {
         automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.screen}
-        refreshControl={<RefreshControl refreshing={pulling} onRefresh={() => { setPulling(true); refresh().finally(() => setPulling(false)); }} />}>
-        {error && (
-          <Group>
-            <View style={styles.row}>
-              <Text style={[styles.title, { color: c.red }]}>{unpaired ? 'This phone is no longer paired' : 'Can’t reach your Mac'}</Text>
-              <Text style={[styles.small, { color: c.dim }]}>
-                {unpaired
-                  ? 'Its access was removed on the Mac.'
-                  : `Check that the Mac is awake and Tailscale is on, here and there. Retrying.${snapshot ? ` Last update: ${ago(at, now)}.` : ''}`}
-              </Text>
-            </View>
-            {unpaired && <Button quiet label="Pair again" textColor={c.blue} onPress={() => router.push('/pair')} />}
-          </Group>
-        )}
+        refreshControl={<RefreshControl tintColor="#FFFFFF" refreshing={pulling} onRefresh={() => { setPulling(true); refresh().finally(() => setPulling(false)); }} />}>
+        <Scene big={approvals.length + sessions.length === 0} {...scene(snapshot, error && (unpaired ? 'unpaired' : 'unreachable'), ago(at, now))} />
+        {unpaired && <Button label="Pair again" color={c.green} textColor={c.onGreen} onPress={() => router.push('/pair')} />}
 
         {approvals.map((a) => <Request key={a.id} approval={a} now={now} />)}
 
@@ -80,14 +85,6 @@ function List() {
           <Group title={approvals.length > 0 ? 'Other sessions' : 'Sessions'}>
             {sessions.map((s) => <SessionRow key={s.key} session={s} now={now} />)}
           </Group>
-        )}
-
-        {!snapshot && !error && <Text style={[styles.body, { color: c.dim, textAlign: 'center', paddingTop: 40 }]}>Connecting to your Mac…</Text>}
-        {snapshot && approvals.length + sessions.length === 0 && (
-          <View style={{ alignItems: 'center', gap: 6, paddingTop: 80, paddingHorizontal: 24 }}>
-            <Text style={[styles.title, { color: c.text }]}>All quiet</Text>
-            <Text style={{ fontSize: 15, lineHeight: 21, color: c.dim, textAlign: 'center' }}>No agents are running. When one asks for permission, it shows up here.</Text>
-          </View>
         )}
       </ScrollView>
     </>
@@ -118,12 +115,15 @@ function Request({ approval: a, now }: { approval: Approval; now: number }) {
   };
   const questions = questionsOf(a);
   const top = (
-    <View>
-      <View style={styles.line}>
-        <Text style={[styles.title, { color: c.text, flex: 1 }]}>{a.project}</Text>
-        <Text style={[styles.small, { color: c.dim }]}>{ago(a.created_at, now)}</Text>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+      <Logo agent={a.agent} size={28} />
+      <View style={{ flex: 1 }}>
+        <View style={styles.line}>
+          <Text style={[styles.title, { color: c.text, flex: 1 }]}>{a.project}</Text>
+          <Text style={[styles.small, { color: c.dim }]}>{ago(a.created_at, now)}</Text>
+        </View>
+        <Text style={[styles.small, { color: c.amber, fontWeight: '600' }]}>{headline(a)}</Text>
       </View>
-      <Text style={[styles.small, { color: c.amber, fontWeight: '600' }]}>{headline(a)}</Text>
     </View>
   );
   if (questions.length > 0) {
@@ -142,7 +142,7 @@ function Request({ approval: a, now }: { approval: Approval; now: number }) {
         onPress={() => router.push(`/approval/${a.id}`)}
         style={({ pressed }) => ({ gap: 10, opacity: pressed ? 0.6 : 1 })}>
         {top}
-        <View style={{ backgroundColor: c.code, borderRadius: 8, padding: 10, gap: 6 }}>
+        <View style={{ backgroundColor: c.code, borderRadius: 12, padding: 12, gap: 6 }}>
           <Text numberOfLines={SHOWN} style={[styles.mono, { color: c.text }]}>{tilde(a.summary)}</Text>
           {hasMore(a) && <Text style={[styles.small, { color: c.blue, fontWeight: '600' }]}>Show the whole request</Text>}
         </View>
@@ -161,7 +161,9 @@ function SessionRow({ session: s, now }: { session: Session; now: number }) {
   const [open, setOpen] = useState(false);
   const color = { needs_approval: c.amber, waiting_for_input: c.green, working: c.blue, done: c.dim }[s.state];
   return (
-    <Pressable accessible disabled={!s.last_message} onPress={() => setOpen(!open)} style={styles.row}>
+    <Pressable accessible disabled={!s.last_message} onPress={() => setOpen(!open)} style={[styles.row, { flexDirection: 'row', justifyContent: 'flex-start', gap: 12 }]}>
+      <View style={{ paddingTop: 8 }}><Logo agent={s.agent} /></View>
+      <View style={{ flex: 1, gap: 2 }}>
       <View style={styles.line}>
         <Text style={[styles.body, { color: c.text, flex: 1 }]}>{s.project}</Text>
         <Text style={[styles.small, { color, fontWeight: '600' }]}>{STATE[s.state]}</Text>
@@ -170,6 +172,7 @@ function SessionRow({ session: s, now }: { session: Session; now: number }) {
         {[AGENT_LABEL[s.agent], s.state === 'working' && s.last_tool, ago(s.updated_at, now)].filter(Boolean).join(' · ')}
       </Text>
       {!!s.last_message && <Text numberOfLines={open ? undefined : 2} style={{ fontSize: 15, lineHeight: 21, color: c.text, paddingTop: 2 }}>{s.last_message}</Text>}
+      </View>
     </Pressable>
   );
 }

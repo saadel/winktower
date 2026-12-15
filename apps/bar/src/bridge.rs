@@ -15,6 +15,8 @@ use crate::{Bar, Tab, panel, prefs};
 pub fn start(store: Arc<Store>, me: AppHandle<Bar>) {
     install_notification_actions(store.clone(), me.clone());
     store.seed_history(settings::load_history());
+    // Seeded before anyone listens for changes, so the panel is told here.
+    me.update(|s, _| s.snap = s.store.snapshot());
     store.devices.load(&settings::data_dir());
 
     std::thread::Builder::new()

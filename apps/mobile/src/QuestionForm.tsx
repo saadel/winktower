@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
 
 import { Decision, Question } from './api';
-import { Button, styles, useColors } from './ui';
+import { Button, styles, tap, useColors } from './ui';
 
 type Draft = { picked: string[]; typed: string };
 
@@ -25,6 +25,7 @@ export function QuestionForm({ questions, busy, onAnswer }: { questions: Questio
       {questions.map((q, i) => {
         const { picked, typed } = drafts[i];
         const pick = (label: string) => {
+          tap();
           if (!q.multiSelect) return set(i, { picked: [label], typed: '' });
           set(i, { typed, picked: picked.includes(label) ? picked.filter((l) => l !== label) : [...picked, label] });
         };

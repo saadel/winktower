@@ -29,7 +29,7 @@ const RULE_H: f32 = 16.0;
 const DETAIL_MAX_H: f32 = 240.0;
 const DRAFT_H: f32 = 30.0;
 const COMPACT_HEADER_H: f32 = 36.0;
-const EMPTY_H: f32 = 128.0;
+const EMPTY_H: f32 = 176.0;
 const MIN_H: f32 = 150.0;
 const MAX_H: f32 = 540.0;
 /// Characters of mono text per summary line at this width (12pt mono ≈ 7.2pt per glyph).
@@ -135,7 +135,7 @@ fn compact(s: &Bar, p: &Palette) -> El {
     let title = if more > 0 { format!("{} needs you · {more} more", a.project) } else { format!("{} needs you", a.project) };
     col().key("root").w_full().h_full().fill(p.bg).radius(12.0).border(1.0, p.border)
         .child(row().key("compact-header").w_full().h(COMPACT_HEADER_H).pl(12.0).pr(6.0).gap(8.0).center_y()
-            .child(icon(&icons::TOWER, 14.0).color(p.amber))
+            .child(icon(&icons::TOWER_AWAKE, 16.0).color(p.amber))
             .child(text(title).font(type_::LABEL).color(p.text).truncate())
             .child(spacer())
             .child(el().key("show-all").role("button").label("Show all").focusable(true)
@@ -263,7 +263,7 @@ fn header(snap: &Snapshot, p: &Palette) -> El {
         n => (format!("{n} waiting"), p.amber),
     };
     row().key("header").w_full().h(HEADER_H).pl(14.0).pr(8.0).gap(8.0).center_y()
-        .child(icon(&icons::TOWER, 16.0).color(p.text))
+        .child(icon(if snap.approvals.is_empty() { &icons::TOWER } else { &icons::TOWER_AWAKE }, 18.0).color(p.text))
         .child(text("Winktower").font(type_::TITLE).color(p.text))
         .child(spacer())
         .child(text(status).font(type_::LABEL).color(color))
@@ -324,7 +324,7 @@ fn now_body(s: &Bar, p: &Palette) -> El {
     } else if snap.approvals.is_empty() {
         let connected: Vec<_> = s.prefs.agents.iter().filter(|a| a.installed).map(|a| a.agent.label()).collect();
         body = body.child(match connected.as_slice() {
-            [] => empty("No agents connected", "Connect one and its permission requests show up here.".into(), p)
+            [] => empty("No agents connected", "Connect one to see its requests here.".into(), p)
                 .child(prefs::button("connect-first", "Connect an agent", p).on_press(|s: &mut Bar| {
                     s.prefs.page = prefs::Page::Agents;
                     prefs::open(s);
@@ -406,7 +406,7 @@ fn approval_card(s: &Bar, a: &Approval, first: bool, p: &Palette) -> El {
         .fill(p.card).border(1.0, p.border)
         .transition(Transition::offset(0.0, -6.0).combined(Transition::opacity()))
         .child(row().h(META_H).gap(6.0).center_y()
-            .child(el().size(6.0, 6.0).radius(3.0).fill(p.amber))
+            .child(icon(icons::logo(a.agent), 13.0).color(p.amber))
             .child(text(a.project.clone()).font(type_::LABEL).color(p.text))
             .child(text(format!("{agent} {}", a.headline())).font(type_::LABEL).color(p.dim).truncate())
             .child(spacer())
@@ -476,7 +476,7 @@ fn request_text(s: &Bar, a: &Approval, first: bool, p: &Palette) -> El {
 }
 
 fn session_row(s: &Session, p: &Palette) -> El {
-    let (dot, label) = match s.state {
+    let (color, label) = match s.state {
         SessionState::Working => (p.blue, "Working"),
         SessionState::NeedsApproval => (p.amber, "Needs approval"),
         SessionState::WaitingForInput => (p.green, "Your turn"),
@@ -489,7 +489,7 @@ fn session_row(s: &Session, p: &Palette) -> El {
     row().key(format!("session-{}", s.key)).w_full().h(SESSION_H).px(8.0).gap(10.0).center_y().radius(8.0)
         .hover_fill(p.hover)
         .label(s.cwd.clone().unwrap_or_default())
-        .child(el().size(7.0, 7.0).radius(3.5).fill(dot))
+        .child(icon(icons::logo(s.agent), 18.0).color(color))
         .child(col().grow(1.0).gap(1.0)
             .child(text(s.project.clone()).font(type_::LABEL).color(p.text).truncate())
             .child(text(detail).font(type_::LABEL).color(p.dim).truncate()))
@@ -587,8 +587,9 @@ pub fn clear_button(s: &Bar, p: &Palette) -> El {
 
 fn empty(title: &'static str, hint: String, p: &Palette) -> El {
     col().key("empty").w_full().h(EMPTY_H).center().gap(8.0).px(16.0)
+        .child(icon(&icons::TOWER_ASLEEP, 52.0).color(p.dim))
         .child(text(title).font(type_::TITLE).color(p.text))
-        .child(text(hint).font(type_::LABEL).color(p.dim))
+        .child(text(hint).font(type_::LABEL).color(p.dim).w_full().wrap().align(rune::Align::Center))
 }
 
 pub fn ago(t: DateTime<Utc>) -> String {
@@ -645,6 +646,7 @@ pub const SCENES: &[(&str, fn(&mut Bar))] = &[
         s.deny_draft = Some((s.snap.approvals[0].id, TextEdit::new("use pnpm, not npm")));
     }),
     ("history", |s| { s.snap = demo(false); s.tab = Tab::History; s.dark_override = Some(true); }),
+    ("history-empty", |s| { s.snap = Snapshot::default(); s.tab = Tab::History; s.dark_override = Some(true); }),
     ("history-light", |s| { s.snap = demo(false); s.tab = Tab::History; s.dark_override = Some(false); }),
     ("settings-general", |s| prefs::scene(s, prefs::Page::General, true)),
     ("settings-requests", |s| prefs::scene(s, prefs::Page::Requests, true)),

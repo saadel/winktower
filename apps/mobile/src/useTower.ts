@@ -1,6 +1,6 @@
 // One live copy of the tower's state, shared by every screen.
 import { useSyncExternalStore } from 'react';
-import { AppState } from 'react-native';
+import { AccessibilityInfo, AppState, LayoutAnimation } from 'react-native';
 
 import { ApiError, getState, Snapshot, watchEvents } from './api';
 
@@ -13,7 +13,15 @@ let tower = EMPTY;
 let run: AbortController | undefined;
 const listeners = new Set<() => void>();
 
+let reduceMotion = false;
+AccessibilityInfo.isReduceMotionEnabled().then((on) => (reduceMotion = on));
+AccessibilityInfo.addEventListener('reduceMotionChanged', (on) => (reduceMotion = on));
+
+const shown = ({ snapshot: s }: Tower) => s && [...s.approvals.map((a) => a.id), ...s.sessions.map((x) => x.key + x.state)].join();
+
 const set = (next: Tower) => {
+  // Cards slide in and out instead of jumping.
+  if (!reduceMotion && tower.snapshot && shown(tower) !== shown(next)) LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
   tower = next;
   listeners.forEach((l) => l());
 };

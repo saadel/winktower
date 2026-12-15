@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { Platform, ScrollView, Text, TextInput } from 'react-native';
 
 import { ApiError, getCreds, pair } from '../api';
-import { Button, Group, styles, useColors } from '../ui';
+import { Button, Group, Scene, styles, useColors } from '../ui';
 
 /** The Mac shows the code as "028 247". */
 const digits = (s: string) => s.replace(/\D/g, '').slice(0, 6);
@@ -47,9 +47,7 @@ export default function Pair() {
   const input = [styles.input, { color: c.text }];
   return (
     <ScrollView contentContainerStyle={styles.screen} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentInsetAdjustmentBehavior="automatic">
-      <Text style={[styles.body, styles.caption, { color: c.text, lineHeight: 24 }]}>
-        On your Mac, open Winktower, then Settings → Devices, and press “Pair a phone”.
-      </Text>
+      <Scene mood="watching" title="Let’s find your Mac" detail="Open Winktower there, then Settings → Devices, and press “Pair a phone”." />
       <Group title="Code" footer="Works once, for 5 minutes.">
         <TextInput accessibilityLabel="Pairing code" style={[input, styles.mono, { fontSize: 28, lineHeight: 36, letterSpacing: 6, textAlign: 'center' }]} value={code} onChangeText={(t) => setCode(digits(t))} placeholder="000000" placeholderTextColor={c.border} keyboardType="number-pad" textContentType="oneTimeCode" autoComplete="one-time-code" />
       </Group>

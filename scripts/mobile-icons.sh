@@ -17,6 +17,10 @@ ios = ios.replace(tile, 'viewBox="100 100 824 824"').replace('rx="185"', 'rx="0"
 tower = "\n".join(l for l in lines if 'fill="url(#bg)"' not in l
                   and 'stroke-opacity="0.08"' not in l)
 tower = tower.replace(tile, 'viewBox="-38 -56 1100 1100"')
+# In the app: the robot without its eyes and lamp, which Robot.tsx draws and moves.
+robot = "\n".join(l for l in lines if 'fill="url(#bg)"' not in l and 'stroke-opacity="0.08"' not in l
+                  and 'fill="url(#eye)"' not in l and 'fill="url(#glow)"' not in l)
+open(f"{tmp}/robot.svg", "w").write(robot.replace(tile, 'viewBox="192 188 640 640"'))
 open(f"{tmp}/icon.svg", "w").write(ios)
 open(f"{tmp}/tower.svg", "w").write(tower)
 PY
@@ -38,5 +42,10 @@ Image.new("RGB", (1024, 1024), (0x0D, 0x11, 0x24)).save(f"{d}/android-icon-backg
 # App Store rejects icons with an alpha channel.
 Image.open(f"{d}/icon.png").convert("RGB").save(f"{d}/icon.png")
 PY
+rsvg-convert -w 480 -h 480 "$tmp/robot.svg" -o "$out/robot.png"
+mkdir -p "$out/agents"
+for f in "$root"/apps/bar/assets/agents/*.svg; do
+  rsvg-convert -w 96 -h 96 "$f" -o "$out/agents/$(basename "$f" .svg).png"
+done
 rm -rf "$tmp"
 echo "wrote $out"

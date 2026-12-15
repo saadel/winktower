@@ -2,6 +2,8 @@ import { Alert } from 'react-native';
 
 import { decide, Decision } from './api';
 import { passGate } from './gate';
+import { wink } from './Robot';
+import { cheer } from './ui';
 
 /** Unlock, then answer. `kept`: not sent, so the request is still waiting. */
 export async function answerRequest(id: string, decision: Decision): Promise<'sent' | 'gone' | 'kept'> {
@@ -10,6 +12,10 @@ export async function answerRequest(id: string, decision: Decision): Promise<'se
     if (!(await passGate('Answer this request'))) return 'kept';
     const result = await decide(id, decision);
     if (result === 'gone') Alert.alert('No longer waiting', 'It was answered before your reply arrived.');
+    else {
+      cheer();
+      wink();
+    }
     return result;
   } catch (e) {
     Alert.alert('Not sent', `${(e as Error).message}\n\nThe request is still waiting.`);

@@ -8,7 +8,7 @@ import { AGENT_LABEL, Decision, headline, questionsOf } from '../../api';
 import { DenySheet } from '../../DenySheet';
 import { QuestionForm } from '../../QuestionForm';
 import { ToolInput } from '../../ToolInput';
-import { ago, Button, Group, styles, tilde, useColors, useNow } from '../../ui';
+import { ago, Button, Group, Logo, styles, tilde, useColors, useNow } from '../../ui';
 import { forget, useTower } from '../../useTower';
 
 const toList = () => router.dismissTo('/');
@@ -67,9 +67,12 @@ function ApprovalScreen({ id }: { id: string }) {
     <View style={{ flex: 1 }}>
       <Stack.Screen options={{ title: approval.project }} />
       <ScrollView contentContainerStyle={styles.screen} contentInsetAdjustmentBehavior="automatic" automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled">
-        <View style={[styles.caption, { gap: 2 }]}>
-          <Text accessibilityRole="header" style={{ fontSize: 22, fontWeight: '700', color: c.text }}>{headline(approval)}</Text>
-          <Text style={[styles.small, { color: c.dim }]}>{[cwd && tilde(cwd), ago(approval.created_at, now)].filter(Boolean).join(' · ')}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+          <Logo agent={approval.agent} size={32} />
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text accessibilityRole="header" style={{ fontSize: 22, fontWeight: '700', color: c.text }}>{headline(approval)}</Text>
+            <Text style={[styles.small, { color: c.dim }]}>{[cwd && tilde(cwd), ago(approval.created_at, now)].filter(Boolean).join(' · ')}</Text>
+          </View>
         </View>
         {questions.length > 0 ? (
           <View style={[styles.group, { backgroundColor: c.card, padding: 16 }]}>
