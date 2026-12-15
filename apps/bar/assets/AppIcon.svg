@@ -1,42 +1,25 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#2A3358"/>
-      <stop offset="1" stop-color="#0D1124"/>
-    </linearGradient>
-    <linearGradient id="tw" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#F4F6FB"/>
-      <stop offset="1" stop-color="#B9C1D9"/>
-    </linearGradient>
-    <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FFD27A"/>
-      <stop offset="1" stop-color="#F29B38"/>
-    </linearGradient>
-    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
-      <stop offset="0" stop-color="#FFC861" stop-opacity="0.95"/>
-      <stop offset="0.35" stop-color="#FFB347" stop-opacity="0.35"/>
-      <stop offset="1" stop-color="#FFB347" stop-opacity="0"/>
-    </radialGradient>
-    <clipPath id="tile"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#34407A"/><stop offset="1" stop-color="#0D1124"/></linearGradient>
+    <linearGradient id="tw" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FBFCFF"/><stop offset="1" stop-color="#B4BDD9"/></linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0B0F22"/><stop offset="1" stop-color="#1D2547"/></linearGradient>
+    <linearGradient id="eye" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFDC8F"/><stop offset="1" stop-color="#F59A34"/></linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#FFB347" stop-opacity="0.7"/><stop offset="1" stop-color="#FFB347" stop-opacity="0"/></radialGradient>
   </defs>
   <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
   <rect x="100.5" y="100.5" width="823" height="823" rx="185" fill="none" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="2"/>
-  <!-- ground -->
-  <rect x="100" y="770" width="824" height="160" fill="#070A16" opacity="0.6" clip-path="url(#tile)"/>
-  <!-- beacon glow -->
-  <circle cx="512" cy="232" r="120" fill="url(#glow)"/>
-  <!-- mast -->
-  <rect x="502" y="232" width="20" height="90" rx="10" fill="url(#tw)"/>
-  <circle cx="512" cy="232" r="22" fill="#FFD27A"/>
-  <!-- roof -->
-  <path d="M392 368 428 318H596L632 368Z" fill="url(#tw)"/>
-  <!-- cab with glass -->
-  <path d="M318 384H706L656 512H368Z" fill="url(#tw)"/>
-  <path d="M350 400H674L636 496H388Z" fill="url(#glass)"/>
-  <path d="M452 400 460 496M572 400 564 496" stroke="#2A3358" stroke-width="12"/>
-  <!-- shaft -->
-  <path d="M458 528H566L592 760H432Z" fill="url(#tw)"/>
-  <path d="M458 528H512V760H432Z" fill="#FFFFFF" opacity="0.18"/>
-  <!-- base -->
-  <rect x="356" y="752" width="312" height="26" rx="13" fill="url(#tw)"/>
+  <!-- Same shapes as tower-glyph.svg, 40 times the size. -->
+  <g transform="translate(192 188) scale(40)" fill="none">
+    <circle cx="9.2" cy="1.1" r="2.4" fill="url(#glow)"/>
+    <path d="M9.2 3V1.5" stroke="#DDE2F0" stroke-width=".8" stroke-linecap="round"/>
+    <path d="M8.3 1.1a.9 .9 0 1 0 1.8 0a.9 .9 0 1 0 -1.8 0Z" fill="url(#eye)"/>
+    <path d="M6.5 10.2H9.5L10.5 14.6H5.5Z" fill="url(#tw)"/>
+    <path d="M4.1 14.9H11.9" stroke="#B4BDD9" stroke-width="1.2" stroke-linecap="round"/>
+    <path d="M4.6 4.3 5.5 3.2Q5.8 2.8 6.3 2.8H9.7Q10.2 2.8 10.5 3.2L11.4 4.3Z" fill="#C9D0E6"/>
+    <path d="M1.97 5.06Q1.7 4.2 2.60 4.20L13.40 4.20Q14.3 4.2 14.03 5.06L12.87 8.64Q12.6 9.5 11.70 9.50L4.30 9.50Q3.4 9.5 3.13 8.64Z" fill="url(#tw)"/>
+    <path d="M3.18 5.67Q3 5.1 3.60 5.10L12.40 5.10Q13 5.1 12.82 5.67L12.08 8.08Q11.9 8.65 11.30 8.65L4.70 8.65Q4.1 8.65 3.92 8.08Z" fill="url(#glass)"/>
+    <circle cx="5.7" cy="6.85" r="1.9" fill="url(#glow)"/>
+    <path d="M4.35 6.85a1.35 1.35 0 1 0 2.7 0a1.35 1.35 0 1 0 -2.7 0Z" fill="url(#eye)"/>
+    <path d="M8.4 7.35a1.75 1.75 0 0 1 3.5 0a.5 .5 0 0 1 -1 0a.75 .75 0 0 0 -1.5 0a.5 .5 0 0 1 -1 0Z" fill="url(#eye)"/>
+  </g>
 </svg>

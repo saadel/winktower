@@ -1,6 +1,6 @@
 [package]
 name = "tower-core"
-description = "Agent Tower core: normalizes coding-agent hook events and brokers permission decisions."
+description = "Winktower core: normalizes coding-agent hook events and brokers permission decisions."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

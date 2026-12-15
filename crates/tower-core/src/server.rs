@@ -95,7 +95,7 @@ pub fn router(store: Arc<Store>, cfg: Config) -> Router {
 
 pub async fn serve(store: Arc<Store>, cfg: Config) -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(cfg.addr).await?;
-    tracing::info!("agent tower listening on http://{}", cfg.addr);
+    tracing::info!("winktower listening on http://{}", cfg.addr);
     push::spawn(store.clone(), cfg.push_url.clone());
     axum::serve(listener, router(store, cfg)).await?;
     Ok(())

@@ -27,7 +27,7 @@ export async function registerPush(): Promise<string> {
     }
     let permission = await Notifications.getPermissionsAsync();
     if (!permission.granted) permission = await Notifications.requestPermissionsAsync();
-    if (!permission.granted) return 'Off. Allow notifications for Agent Tower in the Settings app.';
+    if (!permission.granted) return 'Off. Allow notifications for Winktower in the Settings app.';
     const projectId = Constants.expoConfig?.extra?.eas?.projectId ?? Constants.easConfig?.projectId;
     if (!projectId) return 'Off: this build has no EAS project id (run `eas init`, then rebuild).';
     await setPushToken((await Notifications.getExpoPushTokenAsync({ projectId })).data);

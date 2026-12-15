@@ -1,6 +1,6 @@
 [package]
 name = "agent-tower-bar"
-description = "Agent Tower menu-bar dropdown, native GPU UI on Rune."
+description = "Winktower menu-bar dropdown, native GPU UI on Rune."
 version = "0.1.0"
 edition = "2024"
 license = "MIT"

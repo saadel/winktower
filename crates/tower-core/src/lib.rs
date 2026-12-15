@@ -1,4 +1,4 @@
-//! Agent Tower core.
+//! Winktower core.
 //!
 //! Coding agents (Claude Code, Codex, ...) call into the daemon through their hook
 //! systems. An [`adapters::Adapter`] turns each agent's raw hook payload into a
@@ -20,7 +20,8 @@ pub use store::Store;
 /// Default address the daemon listens on. Loopback only.
 pub const DEFAULT_ADDR: &str = "127.0.0.1:47821";
 
-/// Where settings, history and paired devices are saved.
+/// Where settings, history and paired devices are saved. Keeps the app's first name, as do the
+/// bundle ids and hook files: renaming them would lose pairings and connections.
 pub fn data_dir() -> std::path::PathBuf {
     use std::path::PathBuf;
     let base = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);

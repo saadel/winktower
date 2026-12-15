@@ -264,7 +264,7 @@ fn header(snap: &Snapshot, p: &Palette) -> El {
     };
     row().key("header").w_full().h(HEADER_H).pl(14.0).pr(8.0).gap(8.0).center_y()
         .child(icon(&icons::TOWER, 16.0).color(p.text))
-        .child(text("Agent Tower").font(type_::TITLE).color(p.text))
+        .child(text("Winktower").font(type_::TITLE).color(p.text))
         .child(spacer())
         .child(text(status).font(type_::LABEL).color(color))
         .child(
@@ -652,6 +652,8 @@ pub const SCENES: &[(&str, fn(&mut Bar))] = &[
     ("settings-devices", |s| prefs::scene(s, prefs::Page::Devices, true)),
     ("settings-shortcuts", |s| prefs::scene(s, prefs::Page::Shortcuts, true)),
     ("settings-about", |s| prefs::scene(s, prefs::Page::About, true)),
+    ("settings-agents-all", |s| { prefs::scene(s, prefs::Page::Agents, true); s.prefs.all_agents = true; }),
+    ("settings-agents-light", |s| prefs::scene(s, prefs::Page::Agents, false)),
     ("settings-light", |s| prefs::scene(s, prefs::Page::Requests, false)),
 ];
 

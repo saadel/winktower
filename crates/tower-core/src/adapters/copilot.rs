@@ -34,7 +34,7 @@ impl Adapter for Copilot {
             Decision::Allow | Decision::AllowAlways { .. } => json!({ "permissionDecision": "allow" }),
             Decision::Deny { message } => json!({
                 "permissionDecision": "deny",
-                "permissionDecisionReason": message.as_deref().unwrap_or("The user denied this in Agent Tower."),
+                "permissionDecisionReason": message.as_deref().unwrap_or("The user denied this in Winktower."),
             }),
             Decision::Ask | Decision::Answer { .. } => json!({}),
         }

@@ -18,11 +18,11 @@ pub fn installed() -> bool {
 
 /// Create the status item. Must run on the main thread (`on_ready`).
 pub fn install_tray(me: AppHandle<Bar>) {
-    let spec = TraySpec::new("dev.agenttower.bar", "", icon()).tooltip("Agent Tower").menu(vec![
-        TrayItem::action("open", "Open Agent Tower"),
+    let spec = TraySpec::new("dev.agenttower.bar", "", icon()).tooltip("Winktower").menu(vec![
+        TrayItem::action("open", "Open Winktower"),
         TrayItem::action("settings", "Settings…"),
         TrayItem::Separator,
-        TrayItem::action("quit", "Quit Agent Tower"),
+        TrayItem::action("quit", "Quit Winktower"),
     ]);
     let result = Tray::new(spec, move |ev| {
         match ev {
@@ -39,7 +39,7 @@ pub fn install_tray(me: AppHandle<Bar>) {
         Ok(t) => {
             let _ = TRAY.set(t);
         }
-        Err(e) => eprintln!("agent tower: no menu-bar item: {e}"),
+        Err(e) => eprintln!("winktower: no menu-bar item: {e}"),
     }
 }
 
@@ -48,9 +48,9 @@ pub fn set_count(n: usize) {
     if let Some(t) = TRAY.get() {
         t.set_title(if n > 0 { n.to_string() } else { String::new() });
         t.set_tooltip(match n {
-            0 => "Agent Tower".to_string(),
-            1 => "Agent Tower — 1 request waiting".to_string(),
-            n => format!("Agent Tower — {n} requests waiting"),
+            0 => "Winktower".to_string(),
+            1 => "Winktower — 1 request waiting".to_string(),
+            n => format!("Winktower — {n} requests waiting"),
         });
     }
 }

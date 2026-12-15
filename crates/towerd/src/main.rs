@@ -1,4 +1,4 @@
-//! `towerd` — run Agent Tower without the tray (servers, SSH boxes, debugging),
+//! `towerd` — run Winktower without the tray (servers, SSH boxes, debugging),
 //! and install/remove the hooks that point agents at it.
 
 use std::path::PathBuf;

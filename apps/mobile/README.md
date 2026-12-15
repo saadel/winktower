@@ -1,4 +1,4 @@
-# Agent Tower mobile
+# Winktower mobile
 
 Answer your coding agents' permission requests from your phone. The Mac's tray app stays in
 charge; this is a remote control for it. iOS and Android (Expo, expo-router).
@@ -7,7 +7,7 @@ charge; this is a remote control for it. iOS and Android (Expo, expo-router).
 
 1. **Tailscale** on the Mac and the phone, signed into the same tailnet. In the admin console,
    enable MagicDNS and HTTPS certificates.
-2. On the Mac, with Agent Tower running:
+2. On the Mac, with Winktower running:
    ```bash
    tailscale serve --bg http://127.0.0.1:47821
    ```
@@ -15,8 +15,8 @@ charge; this is a remote control for it. iOS and Android (Expo, expo-router).
    Stop with `tailscale serve reset`. **Never** use `tailscale funnel` (public internet) or
    `tailscale serve --tcp` / `--tls-terminated-tcp` (raw forwarding makes remote requests look
    local and skips authentication).
-3. **Pair:** on the Mac, Agent Tower → Settings → Devices → *Pair new device*. In the phone app
-   enter the address and the 6-digit code, or open the copied `agenttower://` link on the phone.
+3. **Pair:** on the Mac, Winktower → Settings → Devices → *Pair new device*. In the phone app
+   enter the address and the 6-digit code, or open the copied `winktower://` link on the phone.
    Codes work once, last 5 minutes and die after 5 wrong guesses.
 
 Headless (`towerd`), from the same machine:
@@ -59,8 +59,8 @@ Checks: `npm run typecheck && npm run lint`.
 
 | Link | Opens |
 |---|---|
-| `agenttower://pair?url=<https url>&code=<code>` | Pairing form, filled in. Nothing is sent until you press Pair. |
-| `agenttower://approval/<id>` | One request (what tapping a push does). Never answers it. |
+| `winktower://pair?url=<https url>&code=<code>` | Pairing form, filled in. Nothing is sent until you press Pair. |
+| `winktower://approval/<id>` | One request (what tapping a push does). Never answers it. |
 
 ## Security model
 

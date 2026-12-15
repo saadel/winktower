@@ -1,4 +1,4 @@
-//! Agent Tower — menu-bar app built on Rune (GPU-rendered, no webview).
+//! Winktower — menu-bar app built on Rune (GPU-rendered, no webview).
 //!
 //! - Accessory app: no Dock icon. The status item shows how many approvals are waiting.
 //! - Clicking it (or ⌘⇧Y anywhere) drops a borderless panel under it, sized to its content.
@@ -244,7 +244,7 @@ fn main() {
     let spec = AppSpec::<Bar> {
         on_key: Some(on_key),
         scenes: ui::SCENES,
-        ..AppSpec::new("Agent Tower", (ui::PANEL_W, 220.0), || unreachable!(), ui::view)
+        ..AppSpec::new("Winktower", (ui::PANEL_W, 220.0), || unreachable!(), ui::view)
     };
     let mut app = App::new(spec).windowless().accessory().configured_options(WindowOptions::launcher_panel());
     // Snapshots must work while the real app holds the hotkey.

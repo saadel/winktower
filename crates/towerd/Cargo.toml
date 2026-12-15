@@ -1,6 +1,6 @@
 [package]
 name = "towerd"
-description = "Headless Agent Tower daemon and hook installer."
+description = "Headless Winktower daemon and hook installer."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

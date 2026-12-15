@@ -41,8 +41,8 @@ impl Adapter for Cursor {
             Decision::Allow | Decision::AllowAlways { .. } => json!({ "permission": "allow" }),
             Decision::Deny { message } => json!({
                 "permission": "deny",
-                "user_message": "Denied in Agent Tower",
-                "agent_message": message.as_deref().unwrap_or("The user denied this in Agent Tower."),
+                "user_message": "Denied in Winktower",
+                "agent_message": message.as_deref().unwrap_or("The user denied this in Winktower."),
             }),
             Decision::Ask | Decision::Answer { .. } => json!({ "permission": "ask" }),
         }

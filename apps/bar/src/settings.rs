@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::RwLock;
 
 use serde::{Deserialize, Serialize};
-use tower_core::HistoryEntry;
+use tower_core::{HistoryEntry, devices::Notify};
 
 /// What happens when a new permission request arrives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -76,13 +76,20 @@ impl Appearance {
 #[serde(default)]
 pub struct Settings {
     pub on_request: OnRequest,
+    /// What may open the panel or post a notification. The badge counts everything.
+    pub alerts: Notify,
     pub sound: bool,
     pub appearance: Appearance,
     pub keep_history: bool,
 }
 
-const DEFAULTS: Settings =
-    Settings { on_request: OnRequest::Notify, sound: true, appearance: Appearance::System, keep_history: true };
+const DEFAULTS: Settings = Settings {
+    on_request: OnRequest::Notify,
+    alerts: Notify { requests: true, questions: true, finished: false },
+    sound: true,
+    appearance: Appearance::System,
+    keep_history: true,
+};
 
 impl Default for Settings {
     fn default() -> Self {
@@ -145,7 +152,7 @@ fn read_json<T: for<'de> Deserialize<'de>>(name: &str) -> Option<T> {
     match serde_json::from_slice(&bytes) {
         Ok(v) => Some(v),
         Err(e) => {
-            eprintln!("agent tower: ignoring unreadable {name}: {e}");
+            eprintln!("winktower: ignoring unreadable {name}: {e}");
             None
         }
     }
@@ -160,6 +167,6 @@ fn write_json<T: Serialize + ?Sized>(name: &str, value: &T) {
         std::fs::rename(tmp, dir.join(name))
     });
     if let Err(e) = result {
-        eprintln!("agent tower: couldn't save {name}: {e}");
+        eprintln!("winktower: couldn't save {name}: {e}");
     }
 }

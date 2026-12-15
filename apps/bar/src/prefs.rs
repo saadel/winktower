@@ -70,6 +70,8 @@ pub struct Prefs {
     pub page: Page,
     pub window: Option<rune::WindowHandle>,
     pub agents: Vec<AgentHook>,
+    /// The Agents page lists every agent, not just the first few.
+    pub all_agents: bool,
     pub login: Option<LoginItemStatus>,
     pub tailnet: Tailnet,
     /// What "Copy" last copied, so the button can say so.
@@ -108,8 +110,9 @@ pub fn open(s: &mut Bar) {
         w.focus();
         return;
     }
+    s.prefs.all_agents = false;
     let Some(me) = &s.me else { return };
-    let spec = SharedWindowSpec::new("settings", "Agent Tower Settings", (WINDOW_W, 420.0), view)
+    let spec = SharedWindowSpec::new("settings", "Winktower Settings", (WINDOW_W, 420.0), view)
         .min_size((WINDOW_W, 300.0))
         .fit_content_height()
         .centered()
@@ -151,7 +154,10 @@ pub fn refresh_agents(s: &mut Bar) {
     }).collect();
 }
 
-/// Agents with a one-click Connect.
+/// Agents shown before "Show more". Connected ones always show.
+const AGENTS_SHOWN: usize = 3;
+
+/// Agents with a one-click Connect, the most common first.
 const CONNECTABLE: [Agent; 6] = [Agent::ClaudeCode, Agent::Codex, Agent::OpenCode, Agent::Cursor, Agent::Copilot, Agent::Antigravity];
 
 /// The user-wide file Connect writes: settings we merge into, or a file that is wholly ours.
@@ -195,6 +201,7 @@ fn set_connected(s: &mut Bar, agent: Agent, on: bool) {
     };
     hook.error = result.err().map(|e| format!("{e:#}"));
     hook.installed = is_connected(agent, &path);
+    s.prefs.all_agents = true; // disconnecting mustn't make the row vanish
 }
 
 fn on_key(s: &mut Bar, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
@@ -332,7 +339,7 @@ fn general(s: &Bar, p: &Palette, k: &Kit) -> El {
         Some(LoginItemStatus::RequiresApproval) => {
             (false, true, Some("Waiting for approval in System Settings → General → Login Items."))
         }
-        _ => (false, false, Some("Move Agent Tower to your Applications folder to use this.")),
+        _ => (false, false, Some("Move Winktower to your Applications folder to use this.")),
     };
     let mut login_col = col().gap(6.0).child(
         switch("Launch at login", login.0, login.1, p, k, |s| {
@@ -392,26 +399,43 @@ fn requests(p: &Palette, k: &Kit) -> El {
     }
 
     let available = rune_notify::available();
+    let asks = cfg.on_request != OnRequest::MenuBarOnly;
+    let alerts = col().gap(6.0)
+        .child(switch("Permission requests", asks && cfg.alerts.requests, asks, p, k, |_| settings::update(|c| c.alerts.requests = !c.alerts.requests)))
+        .child(switch("Questions", asks && cfg.alerts.questions, asks, p, k, |_| settings::update(|c| c.alerts.questions = !c.alerts.questions)))
+        .child(switch("Agent finished", available && cfg.alerts.finished, available, p, k, |_| settings::update(|c| c.alerts.finished = !c.alerts.finished)))
+        .child(hint("Each phone has its own choices, in its app.", p));
     let mut sound = col().gap(6.0).child(
         switch("Play a sound", cfg.sound, available, p, k, |_| settings::update(|c| c.sound = !c.sound)),
     );
     if !available {
-        sound = sound.child(hint("Move Agent Tower to your Applications folder to get notifications.", p));
+        sound = sound.child(hint("Move Winktower to your Applications folder to get notifications.", p));
     }
 
     col().w_full().gap(16.0)
         .child(field("When a request arrives", p, choices))
         .child(divider(p))
+        .child(field("Alert me about", p, alerts))
+        .child(divider(p))
         .child(field("Notifications", p, sound))
         .child(divider(p))
         .child(field("If nobody answers", p, col().gap(4.0)
             .child(text("Hand back to the agent after 10 minutes").font(BODY).color(p.text))
-            .child(hint("The agent then asks in its own window, as if Agent Tower weren't there.", p))))
+            .child(hint("The agent then asks in its own window, as if Winktower weren't there.", p))))
 }
 
 fn agents(s: &Bar, p: &Palette) -> El {
     let mut list = col().w_full().gap(10.0);
-    for h in &s.prefs.agents {
+    let all = &s.prefs.agents;
+    let mut room = AGENTS_SHOWN.saturating_sub(all.iter().filter(|h| h.installed).count());
+    let first: Vec<_> = all.iter().filter(|h| {
+        let fits = h.installed || room > 0;
+        if !h.installed { room = room.saturating_sub(1) }
+        fits
+    }).collect();
+    let more = all.len() - first.len();
+    let shown = if s.prefs.all_agents { all.iter().collect() } else { first };
+    for h in shown {
         let agent = h.agent;
         let note = match agent {
             Agent::Codex => "After connecting, type /hooks in Codex once to trust it",
@@ -429,11 +453,11 @@ fn agents(s: &Bar, p: &Palette) -> El {
             button(&format!("{}-install", agent.slug()), "Connect", p).on_press(move |s: &mut Bar| set_connected(s, agent, true))
         };
         let mut card = col().w_full().px(14.0).py(12.0).gap(6.0).radius(10.0).fill(p.card).border(1.0, p.border)
-            .child(row().w_full().gap(10.0).center_y()
-                .child(el().size(8.0, 8.0).radius(4.0).fill(color))
+            .child(row().w_full().gap(14.0).center_y()
+                .child(icon(icons::logo(agent), 24.0).color(p.text))
                 .child(col().grow(1.0).min_w(0.0).gap(2.0)
                     .child(text(h.agent.label()).font(type_::TITLE).color(p.text))
-                    .child(text(status).font(type_::LABEL).color(p.dim).w_full().truncate_middle()))
+                    .child(text(status).font(type_::LABEL).color(color).w_full().truncate_middle()))
                 .child(action));
         if let Some(e) = &h.error {
             card = card.child(text(e.clone()).font(type_::LABEL).color(p.red).w_full().wrap());
@@ -441,8 +465,12 @@ fn agents(s: &Bar, p: &Palette) -> El {
         list = list.child(card);
     }
     col().w_full().gap(14.0)
-        .child(hint("Connect an agent once and it works in all your projects. When Agent Tower isn't running, agents ask as usual.", p))
+        .child(hint("Connect an agent once and it works in all your projects. When Winktower isn't running, agents ask as usual.", p))
         .child(list)
+        .child(if more == 0 { el() } else {
+            let label = if s.prefs.all_agents { "Show less".to_string() } else { format!("Show {more} more") };
+            row().child(button("more-agents", &label, p).on_press(|s: &mut Bar| s.prefs.all_agents = !s.prefs.all_agents))
+        })
 }
 
 fn tailnet() -> Tailnet {
@@ -468,8 +496,8 @@ fn tailnet() -> Tailnet {
 fn pair_link(code: &str, url: Option<&str>) -> String {
     match url {
         // A tailnet URL is `https://` + host name, so this is all the escaping it needs.
-        Some(u) => format!("agenttower://pair?code={code}&url={}", u.replace(':', "%3A").replace('/', "%2F")),
-        None => format!("agenttower://pair?code={code}"),
+        Some(u) => format!("winktower://pair?code={code}&url={}", u.replace(':', "%3A").replace('/', "%2F")),
+        None => format!("winktower://pair?code={code}"),
     }
 }
 
@@ -609,10 +637,10 @@ fn about(p: &Palette) -> El {
     row().w_full().gap(32.0).px(8.0).py(6.0).center_y()
         .child(tile)
         .child(col().grow(1.0).gap(8.0)
-            .child(text("Agent Tower").font(HERO).color(p.text))
+            .child(text("Winktower").font(HERO).color(p.text))
             .child(text(format!("Version {}", env!("CARGO_PKG_VERSION"))).font(BODY).color(p.dim))
             .child(el().h(4.0))
             .child(hint("Answer your coding agents from the menu bar or your phone. Free and open source.", p))
             .child(row().gap(8.0).pt(6.0)
-                .child(button("quit", "Quit Agent Tower", p).on_press_tx(|_: &mut Bar, tx: &mut rune::Tx| tx.quit()))))
+                .child(button("quit", "Quit Winktower", p).on_press_tx(|_: &mut Bar, tx: &mut rune::Tx| tx.quit()))))
 }

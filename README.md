@@ -1,4 +1,6 @@
-# Agent Tower
+# Winktower
+
+<!-- Was "Agent Tower"; crates, hook files, bundle ids and the data folder keep that name. -->
 
 See every coding agent you're running, wherever it runs, and approve its
 permission requests from one place: a menu-bar dropdown, a hotkey, and notifications.
@@ -24,7 +26,7 @@ timeout after 590 s) hands the request back to the agent's own prompt.
 | `crates/towerd` | Headless daemon + `hooks` subcommand (install / uninstall / print config). |
 | `apps/mobile` | Phone companion (Expo): see and answer requests away from the desk. [Setup](apps/mobile/README.md). |
 | `apps/bar` | Menu-bar app on Rune (its own Cargo workspace: Rune needs `[patch.crates-io]`). Embeds tower-core; status item with the pending count, dropdown under it, notifications with Allow / Deny. |
-| `scripts/bundle-mac.sh` | Release build wrapped in `Agent Tower.app` (needed for notifications). |
+| `scripts/bundle-mac.sh` | Release build wrapped in `Winktower.app` (needed for notifications). |
 
 Keys: **⌘⇧Y** anywhere toggles the dropdown, **⌘Y** allows the oldest request, **⌘E** shows it in full, **⌥⌘Y** allows
 it and applies what the agent offered for "don't ask again" (a rule, a directory, or
@@ -51,7 +53,7 @@ other way (no `funnel`, no raw TCP forwarding).
 ## Run it
 
 ```bash
-./scripts/bundle-mac.sh && open "apps/bar/target/release/Agent Tower.app"   # menu-bar app
+./scripts/bundle-mac.sh && open "apps/bar/target/release/Winktower.app"   # menu-bar app
 (cd apps/bar && cargo run)          # same, unbundled (no notifications)
 cargo run -p towerd                 # or headless, logs approvals with curl commands to answer them
 ```
@@ -87,7 +89,7 @@ call, not only the ones Cursor would ask about; "hand back" answers `ask` so Cur
 GitHub Copilot (CLI and VS Code agent, untested live): Connect writes
 `~/.copilot/hooks/agent-tower.json`, a Claude-format `PreToolUse` hook for `Bash|Write|Edit|WebFetch`.
 It also fires before Copilot's own rules; "hand back" returns `{}` to Copilot's normal flow.
-Both pipe through curl and fall back to the agent's own prompt when Agent Tower isn't running.
+Both pipe through curl and fall back to the agent's own prompt when Winktower isn't running.
 
 Antigravity (App, CLI, IDE): Connect adds an `agent-tower` entry to `~/.gemini/config/hooks.json`,
 a `PreToolUse` hook for `run_command`, file writes/edits and MCP calls. Allow answers `auto_approve`,
@@ -95,7 +97,7 @@ hand back answers `allow` (Antigravity's default policy decides). Verified live 
 a real `run_command` was denied with a reason the agent saw, then allowed.
 
 Codex: Connect merges `curl` command hooks into `~/.codex/hooks.json` (`$CODEX_HOME` if set).
-Only `PermissionRequest` waits, so Agent Tower sees what Codex would ask about, not every call.
+Only `PermissionRequest` waits, so Winktower sees what Codex would ask about, not every call.
 Codex skips new hooks until you trust them once in `/hooks`. Patch cards list the files touched.
 Not tested in a live Codex (not installed here); the exact hook command was run against the app
 with a documented `PermissionRequest` payload, and the deny reached Codex's output format.
@@ -141,7 +143,7 @@ you: that can read the token file, or edit your agents' settings directly.
 - Live with Claude Code 2.1.337 (`claude -p`): a real `PermissionRequest` was held,
   **allowed** (the command ran) and **denied** (Claude got the custom message, nothing ran).
   With the app stopped, Claude ran normally and printed a one-line hook connection warning.
-- Antigravity 2.38: `run_command` denied with a reason, then allowed, from Agent Tower.
+- Antigravity 2.38: `run_command` denied with a reason, then allowed, from Winktower.
 - OpenCode 2.4.6: a real `shell` request (`opencode run`) was held and allowed from the panel.
 - Claude "Don't ask again": the suggested session permissions were applied; the next edit didn't ask.
 - Rune dropdown: a real `claude -p` Bash request was allowed from the dropdown.

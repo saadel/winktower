@@ -46,7 +46,7 @@ impl Adapter for Antigravity {
             Decision::Allow | Decision::AllowAlways { .. } => json!({ "decision": "auto_approve" }),
             Decision::Deny { message } => json!({
                 "decision": "deny",
-                "reason": message.as_deref().unwrap_or("The user denied this in Agent Tower."),
+                "reason": message.as_deref().unwrap_or("The user denied this in Winktower."),
             }),
             Decision::Ask | Decision::Answer { .. } => json!({ "decision": "allow" }),
         }

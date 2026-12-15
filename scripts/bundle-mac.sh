@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Build Agent Tower (Rune menu-bar app) in release mode and wrap it in a .app bundle, which
-# macOS needs for notifications. Output: apps/bar/target/release/Agent Tower.app
+# Build Winktower (Rune menu-bar app) in release mode and wrap it in a .app bundle, which
+# macOS needs for notifications. Output: apps/bar/target/release/Winktower.app
 set -euo pipefail
 cd "$(dirname "$0")/../apps/bar"
 
 cargo build --release
-APP="target/release/Agent Tower.app"
+APP="target/release/Winktower.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp target/release/agent-tower-bar "$APP/Contents/MacOS/agent-tower-bar"
@@ -15,8 +15,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>Agent Tower</string>
-  <key>CFBundleDisplayName</key><string>Agent Tower</string>
+  <key>CFBundleName</key><string>Winktower</string>
+  <key>CFBundleDisplayName</key><string>Winktower</string>
   <key>CFBundleIdentifier</key><string>dev.agenttower.bar</string>
   <key>CFBundleExecutable</key><string>agent-tower-bar</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>

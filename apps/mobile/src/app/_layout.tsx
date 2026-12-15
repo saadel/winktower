@@ -24,7 +24,7 @@ export default function Layout() {
   return (
     <ThemeProvider value={theme}>
       <Stack screenOptions={{ headerShadowVisible: false, headerBackButtonDisplayMode: 'minimal' }}>
-        <Stack.Screen name="index" options={{ title: 'Agent Tower' }} />
+        <Stack.Screen name="index" options={{ title: 'Winktower' }} />
         <Stack.Screen name="pair" options={{ title: 'Pair with your Mac' }} />
         <Stack.Screen name="settings" options={{ title: 'Settings' }} />
         <Stack.Screen name="approval/[id]" options={{ title: '' }} />

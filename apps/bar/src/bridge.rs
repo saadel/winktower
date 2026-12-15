@@ -67,7 +67,7 @@ async fn run(store: Arc<Store>, me: AppHandle<Bar>) {
                     });
                 }
                 Ok(TowerEvent::ApprovalRequested(a)) => match settings::get().on_request {
-                    _ if panel::is_open() => {}
+                    _ if panel::is_open() || !wanted(&a) => {}
                     OnRequest::OpenPanel => {
                         // After the Changed event that carries it, so the panel sizes to it.
                         forward_me.update(|s, _| s.open_panel(Tab::Now, true));
@@ -79,7 +79,15 @@ async fn run(store: Arc<Store>, me: AppHandle<Bar>) {
                     }
                     OnRequest::MenuBarOnly => {}
                 },
-                Ok(TowerEvent::Finished(_)) | Err(RecvError::Lagged(_)) => continue,
+                Ok(TowerEvent::Finished(s)) => {
+                    if settings::get().alerts.finished && !panel::is_open() && rune_notify::available() {
+                        // One per session: the next turn replaces it.
+                        rune_notify::post(&rune_notify::Notification::new(format!("finished-{}", s.key), format!("{} · {} finished", s.project, s.agent.label()))
+                            .body(s.last_message.map_or("Your turn.".into(), |m| m.chars().take(180).collect::<String>()))
+                            .sound(settings::get().sound));
+                    }
+                }
+                Err(RecvError::Lagged(_)) => continue,
                 Err(RecvError::Closed) => break,
             }
         }
@@ -98,9 +106,14 @@ async fn run(store: Arc<Store>, me: AppHandle<Bar>) {
     });
 
     if let Err(e) = server::serve(store, server::Config::default()).await {
-        eprintln!("agent tower: server failed: {e:#}\n(is another copy of Agent Tower running?)");
+        eprintln!("winktower: server failed: {e:#}\n(is another copy of Winktower running?)");
         me.quit();
     }
+}
+
+fn wanted(a: &Approval) -> bool {
+    let on = settings::get().alerts;
+    if a.tool_label() == "question" { on.questions } else { on.requests }
 }
 
 /// Post a notification with Allow / Deny buttons. Skipped outside a `.app` bundle (macOS

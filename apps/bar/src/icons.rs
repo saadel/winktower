@@ -1,9 +1,28 @@
-//! Line icons (16 pt grid, 1.25 pt strokes) drawn for Agent Tower.
+//! Line icons (16 pt grid, 1.25 pt strokes) drawn for Winktower.
 
 use rune::Icon;
+use tower_core::Agent;
 
 const fn i(name: &'static str, body: &'static str) -> Icon {
     Icon { name, view: 16.0, body }
+}
+
+/// Each agent's own logo (one colour, from lobehub/lobe-icons, MIT: `assets/agents/LICENSE`).
+pub fn logo(agent: Agent) -> &'static Icon {
+    macro_rules! svg {
+        ($name:literal) => {{
+            static LOGO: Icon = Icon::svg(concat!("at-logo-", $name), include_str!(concat!("../assets/agents/", $name, ".svg")));
+            &LOGO
+        }};
+    }
+    match agent {
+        Agent::ClaudeCode => svg!("claude"),
+        Agent::Codex => svg!("codex"),
+        Agent::OpenCode => svg!("opencode"),
+        Agent::Cursor => svg!("cursor"),
+        Agent::Copilot => svg!("copilot"),
+        Agent::Antigravity => svg!("antigravity"),
+    }
 }
 
 pub static GEAR: Icon = i(
@@ -56,8 +75,8 @@ pub static CLOCK: Icon = i(
     r#"<circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.25"/><path d="M8 4.75V8l2.25 1.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>"#,
 );
 
-/// The app mark: an air-traffic-control tower (same shapes as `assets/tower-glyph.svg`).
+/// The app mark: a control tower whose cab is a winking robot (as `assets/tower-glyph.svg`).
 pub static TOWER: Icon = i(
     "at-tower",
-    r#"<path fill="currentColor" fill-rule="evenodd" d="M2.9 5.1H13.1L11.7 8.6H4.3Z M4.35 6H6L6.15 7.7H5Z M6.85 6H9.15L9.05 7.7H6.95Z M10 6H11.65L11 7.7H9.85Z"/><path fill="currentColor" d="M4.6 4.4 5.6 3H10.4L11.4 4.4Z"/><path d="M8 3V1.4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><path fill="currentColor" d="M6.3 9.3H9.7L10.3 14.2H5.7Z"/><path d="M3.6 14.9H12.4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>"#,
+    r##"<path fill="currentColor" fill-rule="evenodd" d="M1.97 5.06Q1.7 4.2 2.60 4.20L13.40 4.20Q14.3 4.2 14.03 5.06L12.87 8.64Q12.6 9.5 11.70 9.50L4.30 9.50Q3.4 9.5 3.13 8.64ZM4.35 6.85a1.35 1.35 0 1 0 2.7 0a1.35 1.35 0 1 0 -2.7 0ZM8.4 7.35a1.75 1.75 0 0 1 3.5 0a.5 .5 0 0 1 -1 0a.75 .75 0 0 0 -1.5 0a.5 .5 0 0 1 -1 0Z"/><path d="M9.2 3V1.5" stroke="currentColor" stroke-width=".8" stroke-linecap="round"/><path fill="currentColor" d="M8.3 1.1a.9 .9 0 1 0 1.8 0a.9 .9 0 1 0 -1.8 0Z"/><path fill="currentColor" d="M4.6 4.3 5.5 3.2Q5.8 2.8 6.3 2.8H9.7Q10.2 2.8 10.5 3.2L11.4 4.3Z"/><path fill="currentColor" d="M6.5 10.2H9.5L10.5 14.6H5.5Z"/><path d="M4.1 14.9H11.9" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>"##,
 );

@@ -72,7 +72,7 @@ pub fn codex_hook_path() -> Option<std::path::PathBuf> {
 }
 
 /// The curl pipe for agents that only run command hooks: our marker URL, a wait longer than
-/// our 590 s hand-back, and `fallback` printed when Agent Tower is down or errors.
+/// our 590 s hand-back, and `fallback` printed when Winktower is down or errors.
 fn curl_hook(addr: &str, slug: &str, fallback: &str) -> String {
     format!(
         "curl -sf --max-time 600 -X POST -H 'Content-Type: application/json' \
@@ -81,7 +81,7 @@ fn curl_hook(addr: &str, slug: &str, fallback: &str) -> String {
 }
 
 /// `hooks` object for Cursor's `~/.cursor/hooks.json`: shell and MCP calls only. `failClosed`
-/// blocks on a crash instead of running the command; Agent Tower down still means `ask`.
+/// blocks on a crash instead of running the command; Winktower down still means `ask`.
 pub fn cursor_hooks(addr: &str) -> Value {
     let entry = json!([{ "command": curl_hook(addr, "cursor", r#"{"permission":"ask"}"#), "timeout": 600, "failClosed": true }]);
     json!({ "beforeShellExecution": entry, "beforeMCPExecution": entry })

@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Agent Tower",
+    "name": "Winktower",
     "slug": "agent-tower",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -46,7 +46,7 @@
         }
       ]
     ],
-    "scheme": "agenttower",
+    "scheme": "winktower",
     "extra": {
       "router": {
         "asyncRoutes": {

@@ -59,7 +59,7 @@ pub(crate) fn permission_response(decision: &Decision) -> Value {
                 "hookEventName": "PermissionRequest",
                 "decision": {
                     "behavior": "deny",
-                    "message": message.as_deref().unwrap_or("Denied from Agent Tower")
+                    "message": message.as_deref().unwrap_or("Denied from Winktower")
                 }
             }
         }),
