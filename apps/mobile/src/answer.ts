@@ -1,0 +1,18 @@
+import { Alert } from 'react-native';
+
+import { decide, Decision } from './api';
+import { passGate } from './gate';
+
+/** Unlock, then answer. `kept`: not sent, so the request is still waiting. */
+export async function answerRequest(id: string, decision: Decision): Promise<'sent' | 'gone' | 'kept'> {
+  try {
+    // Every answer goes through the lock, deny and hand-back included.
+    if (!(await passGate('Answer this request'))) return 'kept';
+    const result = await decide(id, decision);
+    if (result === 'gone') Alert.alert('No longer waiting', 'It was answered before your reply arrived.');
+    return result;
+  } catch (e) {
+    Alert.alert('Not sent', `${(e as Error).message}\n\nThe request is still waiting.`);
+    return 'kept';
+  }
+}

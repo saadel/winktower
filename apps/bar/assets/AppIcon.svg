@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2A3358"/>
+      <stop offset="1" stop-color="#0D1124"/>
+    </linearGradient>
+    <linearGradient id="tw" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F4F6FB"/>
+      <stop offset="1" stop-color="#B9C1D9"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFD27A"/>
+      <stop offset="1" stop-color="#F29B38"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#FFC861" stop-opacity="0.95"/>
+      <stop offset="0.35" stop-color="#FFB347" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#FFB347" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="tile"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+  <rect x="100.5" y="100.5" width="823" height="823" rx="185" fill="none" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="2"/>
+  <!-- ground -->
+  <rect x="100" y="770" width="824" height="160" fill="#070A16" opacity="0.6" clip-path="url(#tile)"/>
+  <!-- beacon glow -->
+  <circle cx="512" cy="232" r="120" fill="url(#glow)"/>
+  <!-- mast -->
+  <rect x="502" y="232" width="20" height="90" rx="10" fill="url(#tw)"/>
+  <circle cx="512" cy="232" r="22" fill="#FFD27A"/>
+  <!-- roof -->
+  <path d="M392 368 428 318H596L632 368Z" fill="url(#tw)"/>
+  <!-- cab with glass -->
+  <path d="M318 384H706L656 512H368Z" fill="url(#tw)"/>
+  <path d="M350 400H674L636 496H388Z" fill="url(#glass)"/>
+  <path d="M452 400 460 496M572 400 564 496" stroke="#2A3358" stroke-width="12"/>
+  <!-- shaft -->
+  <path d="M458 528H566L592 760H432Z" fill="url(#tw)"/>
+  <path d="M458 528H512V760H432Z" fill="#FFFFFF" opacity="0.18"/>
+  <!-- base -->
+  <rect x="356" y="752" width="312" height="26" rx="13" fill="url(#tw)"/>
+</svg>

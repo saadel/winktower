@@ -1,0 +1,39 @@
+[package]
+name = "agent-tower-bar"
+description = "Agent Tower menu-bar dropdown, native GPU UI on Rune."
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+# Its own workspace: Rune needs `[patch.crates-io]` entries at the workspace root, and we keep
+# those away from the Tauri app's dependency graph.
+[workspace]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[dependencies]
+tower-core = { path = "../../crates/tower-core" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
+uuid = { version = "1", features = ["v4"] }
+chrono = "0.4"
+serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "f22ab04cad8ea08f2fd7641c376a8e48e7aa1989" }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "f22ab04cad8ea08f2fd7641c376a8e48e7aa1989" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "f22ab04cad8ea08f2fd7641c376a8e48e7aa1989" }
+
+# Copied from Rune's root Cargo.toml at the same rev (Cargo doesn't inherit patches from git deps).
+# Bump all of these together with the `rune` rev above.
+[patch.crates-io]
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "f22ab04cad8ea08f2fd7641c376a8e48e7aa1989" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "f22ab04cad8ea08f2fd7641c376a8e48e7aa1989" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "f22ab04cad8ea08f2fd7641c376a8e48e7aa1989" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "f22ab04cad8ea08f2fd7641c376a8e48e7aa1989" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "f22ab04cad8ea08f2fd7641c376a8e48e7aa1989" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "f22ab04cad8ea08f2fd7641c376a8e48e7aa1989" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "f22ab04cad8ea08f2fd7641c376a8e48e7aa1989" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "f22ab04cad8ea08f2fd7641c376a8e48e7aa1989" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "f22ab04cad8ea08f2fd7641c376a8e48e7aa1989" }

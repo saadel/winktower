@@ -1,0 +1,38 @@
+import Constants from 'expo-constants';
+import * as Notifications from 'expo-notifications';
+import { AndroidImportance, AndroidNotificationVisibility } from 'expo-notifications';
+import { Platform } from 'react-native';
+
+import { setPushToken } from './api';
+
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldShowBanner: true,
+    shouldShowList: true,
+    shouldPlaySound: true,
+    shouldSetBadge: false,
+  }),
+});
+
+/** Ask for permission and tell the tower where to push. Returns what happened, for Settings. */
+export async function registerPush(): Promise<string> {
+  try {
+    if (Platform.OS === 'android') {
+      // Matches `channelId` in push.rs. Commands stay off the lock screen.
+      await Notifications.setNotificationChannelAsync('approvals', {
+        name: 'Approvals',
+        importance: AndroidImportance.MAX,
+        lockscreenVisibility: AndroidNotificationVisibility.PRIVATE,
+      });
+    }
+    let permission = await Notifications.getPermissionsAsync();
+    if (!permission.granted) permission = await Notifications.requestPermissionsAsync();
+    if (!permission.granted) return 'Off. Allow notifications for Agent Tower in the Settings app.';
+    const projectId = Constants.expoConfig?.extra?.eas?.projectId ?? Constants.easConfig?.projectId;
+    if (!projectId) return 'Off: this build has no EAS project id (run `eas init`, then rebuild).';
+    await setPushToken((await Notifications.getExpoPushTokenAsync({ projectId })).data);
+    return 'On';
+  } catch (e) {
+    return `Off: ${(e as Error).message}`;
+  }
+}

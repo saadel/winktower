@@ -1,0 +1,274 @@
+//! Generate and merge hook config so agents report to the daemon.
+//!
+//! Every entry we write is recognizable by its URL containing `/hooks/<agent>`
+//! on our address, so `uninstall` removes exactly what we added.
+
+use std::path::Path;
+
+use anyhow::Context;
+use serde_json::{json, Map, Value};
+
+/// Claude Code events we subscribe to.
+const CLAUDE_EVENTS: &[&str] = &[
+    "SessionStart",
+    "UserPromptSubmit",
+    "PreToolUse",
+    "PostToolUse",
+    "PermissionRequest",
+    "Notification",
+    "Stop",
+    "SessionEnd",
+];
+
+/// Codex events we subscribe to.
+const CODEX_EVENTS: &[&str] = &[
+    "SessionStart",
+    "UserPromptSubmit",
+    "PreToolUse",
+    "PostToolUse",
+    "PermissionRequest",
+    "Stop",
+    "SessionEnd",
+];
+
+/// `hooks` object for Claude Code settings.json. Uses native HTTP hooks — no
+/// helper binary. If the daemon isn't running the hook fails open and Claude
+/// behaves as if it weren't installed.
+pub fn claude_hooks(addr: &str) -> Value {
+    let url = format!("http://{addr}/hooks/claude");
+    let mut hooks = Map::new();
+    for ev in CLAUDE_EVENTS {
+        // Only permission requests block; everything else should be instant.
+        let timeout = if *ev == "PermissionRequest" { 600 } else { 5 };
+        hooks.insert(
+            ev.to_string(),
+            json!([{ "matcher": "", "hooks": [{ "type": "http", "url": url, "timeout": timeout }] }]),
+        );
+    }
+    Value::Object(hooks)
+}
+
+/// `hooks` object for Codex's `~/.codex/hooks.json` (Claude-format events, command hooks only).
+/// Codex caps `SessionEnd` at 3 s; only `PermissionRequest` waits for a decision.
+pub fn codex_hooks(addr: &str) -> Value {
+    let cmd = curl_hook(addr, "codex", "{}");
+    let mut hooks = Map::new();
+    for ev in CODEX_EVENTS {
+        let timeout = if *ev == "PermissionRequest" { 600 } else { 3 };
+        hooks.insert(
+            ev.to_string(),
+            json!([{ "matcher": "", "hooks": [{ "type": "command", "command": cmd, "timeout": timeout }] }]),
+        );
+    }
+    Value::Object(hooks)
+}
+
+/// Where Codex loads user hooks from (`$CODEX_HOME/hooks.json`, default `~/.codex/hooks.json`).
+pub fn codex_hook_path() -> Option<std::path::PathBuf> {
+    let home = std::env::var_os("CODEX_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".codex")))?;
+    Some(home.join("hooks.json"))
+}
+
+/// The curl pipe for agents that only run command hooks: our marker URL, a wait longer than
+/// our 590 s hand-back, and `fallback` printed when Agent Tower is down or errors.
+fn curl_hook(addr: &str, slug: &str, fallback: &str) -> String {
+    format!(
+        "curl -sf --max-time 600 -X POST -H 'Content-Type: application/json' \
+         --data-binary @- http://{addr}/hooks/{slug} || echo '{fallback}'"
+    )
+}
+
+/// `hooks` object for Cursor's `~/.cursor/hooks.json`: shell and MCP calls only. `failClosed`
+/// blocks on a crash instead of running the command; Agent Tower down still means `ask`.
+pub fn cursor_hooks(addr: &str) -> Value {
+    let entry = json!([{ "command": curl_hook(addr, "cursor", r#"{"permission":"ask"}"#), "timeout": 600, "failClosed": true }]);
+    json!({ "beforeShellExecution": entry, "beforeMCPExecution": entry })
+}
+
+/// Copilot's whole hook file (`~/.copilot/hooks/agent-tower.json`). Claude-format `PreToolUse`
+/// for tools that change things; reads and searches are left to Copilot.
+pub fn copilot_hook_file(addr: &str) -> String {
+    let doc = json!({ "version": 1, "hooks": { "PreToolUse": [{
+        "type": "command",
+        "matcher": "Bash|Write|Edit|WebFetch",
+        "bash": curl_hook(addr, "copilot", "{}"),
+        "timeoutSec": 600,
+    }] } });
+    serde_json::to_string_pretty(&doc).unwrap() + "\n"
+}
+
+/// Where Copilot loads user hooks from (`$COPILOT_HOME/hooks`, default `~/.copilot/hooks`).
+pub fn copilot_hook_path() -> Option<std::path::PathBuf> {
+    let home = std::env::var_os("COPILOT_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".copilot")))?;
+    Some(home.join("hooks/agent-tower.json"))
+}
+
+/// Antigravity's `hooks.json` maps hook names to events; ours is the `agent-tower` entry.
+/// Tools that change things only; reads and searches are left to Antigravity.
+pub fn antigravity_hooks(addr: &str) -> Value {
+    json!({ "PreToolUse": [{
+        "matcher": "run_command|write_file|edit_file|call_mcp_tool|mcp_.*",
+        "hooks": [{ "type": "command", "command": curl_hook(addr, "antigravity", r#"{"decision":"allow"}"#), "timeout": 600 }],
+    }] })
+}
+
+/// Set (or remove) one top-level `name` entry of a JSON file, keeping the rest. `.bak` as `install`.
+pub fn set_entry(path: &Path, name: &str, value: Option<&Value>) -> anyhow::Result<()> {
+    let mut doc = read_json(path)?;
+    let obj = doc.as_object_mut().context("file is not a JSON object")?;
+    match value {
+        Some(v) => obj.insert(name.to_owned(), v.clone()),
+        None => obj.remove(name),
+    };
+    write_json(path, &doc)
+}
+
+fn is_ours(entry: &Value, marker: &str) -> bool {
+    entry.to_string().contains(marker)
+}
+
+/// Merge our hooks into a settings file (created if missing). Idempotent.
+/// Writes a `.bak` copy of the previous file first. Cursor's file also needs `"version": 1`.
+pub fn install(settings_path: &Path, ours: &Value, marker: &str) -> anyhow::Result<()> {
+    let mut doc = read_json(settings_path)?;
+    let obj = doc.as_object_mut().context("settings file is not a JSON object")?;
+    if ours.get("beforeShellExecution").is_some() {
+        obj.entry("version").or_insert(json!(1));
+    }
+    let hooks = obj.entry("hooks").or_insert_with(|| json!({}));
+    let hooks = hooks.as_object_mut().context("`hooks` is not an object")?;
+    for (event, groups) in ours.as_object().unwrap() {
+        let list = hooks.entry(event.clone()).or_insert_with(|| json!([]));
+        let list = list.as_array_mut().context("hook event is not an array")?;
+        list.retain(|g| !is_ours(g, marker));
+        list.extend(groups.as_array().unwrap().iter().cloned());
+    }
+    write_json(settings_path, &doc)
+}
+
+/// Remove every hook entry we added. Leaves the rest of the file alone.
+pub fn uninstall(settings_path: &Path, marker: &str) -> anyhow::Result<()> {
+    let mut doc = read_json(settings_path)?;
+    if let Some(hooks) = doc.get_mut("hooks").and_then(Value::as_object_mut) {
+        for list in hooks.values_mut() {
+            if let Some(list) = list.as_array_mut() {
+                list.retain(|g| !is_ours(g, marker));
+            }
+        }
+        hooks.retain(|_, v| v.as_array().map_or(true, |a| !a.is_empty()));
+    }
+    write_json(settings_path, &doc)
+}
+
+/// Whether a settings file has our hooks (by `marker`). Missing or unreadable means no.
+pub fn is_installed(settings_path: &Path, marker: &str) -> bool {
+    std::fs::read_to_string(settings_path).is_ok_and(|s| s.contains(marker))
+}
+
+/// The OpenCode plugin, written as a file into OpenCode's plugin folder.
+pub const OPENCODE_PLUGIN: &str = include_str!("../assets/opencode-plugin.js");
+
+/// Where OpenCode loads user plugins from (`$XDG_CONFIG_HOME/opencode/plugins`).
+pub fn opencode_plugin_path() -> Option<std::path::PathBuf> {
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))?;
+    Some(config.join("opencode/plugins/agent-tower.js"))
+}
+
+/// Install (or remove) a file that is wholly ours: the OpenCode plugin, Copilot's hook file.
+pub fn set_file(path: &Path, contents: &str, on: bool) -> anyhow::Result<()> {
+    if on {
+        std::fs::create_dir_all(path.parent().context("path has no folder")?)?;
+        std::fs::write(path, contents).with_context(|| format!("writing {}", path.display()))
+    } else {
+        match std::fs::remove_file(path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Text that identifies our entries in a settings file.
+pub fn marker(addr: &str, agent_slug: &str) -> String {
+    format!("{addr}/hooks/{agent_slug}")
+}
+
+fn read_json(path: &Path) -> anyhow::Result<Value> {
+    match std::fs::read_to_string(path) {
+        Ok(s) if s.trim().is_empty() => Ok(json!({})),
+        Ok(s) => serde_json::from_str(&s).with_context(|| format!("parsing {}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!({})),
+        Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
+    }
+}
+
+fn write_json(path: &Path, doc: &Value) -> anyhow::Result<()> {
+    if path.exists() {
+        let bak = path.with_extension("json.bak");
+        std::fs::copy(path, &bak).with_context(|| format!("backing up to {}", bak.display()))?;
+    } else if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let text = serde_json::to_string_pretty(doc)? + "\n";
+    std::fs::write(path, text).with_context(|| format!("writing {}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn install_is_idempotent_and_uninstall_is_clean() {
+        let dir = std::env::temp_dir().join(format!("tower-install-{}", uuid::Uuid::new_v4()));
+        let path = dir.join("settings.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        // A user hook that must survive.
+        std::fs::write(
+            &path,
+            r#"{"model":"opus","hooks":{"Stop":[{"matcher":"","hooks":[{"type":"command","command":"say done"}]}]}}"#,
+        )
+        .unwrap();
+
+        let addr = "127.0.0.1:47821";
+        let m = marker(addr, "claude");
+        install(&path, &claude_hooks(addr), &m).unwrap();
+        install(&path, &claude_hooks(addr), &m).unwrap();
+        let doc = read_json(&path).unwrap();
+        assert_eq!(doc["model"], "opus");
+        assert_eq!(doc["hooks"]["Stop"].as_array().unwrap().len(), 2, "user hook + ours, once");
+        assert_eq!(doc["hooks"]["PermissionRequest"].as_array().unwrap().len(), 1);
+
+        uninstall(&path, &m).unwrap();
+        let doc = read_json(&path).unwrap();
+        assert_eq!(doc["hooks"]["Stop"].as_array().unwrap().len(), 1);
+        assert!(doc["hooks"].get("PermissionRequest").is_none());
+
+        // Cursor's flat entries, merged into a file that has a user hook already.
+        let cursor = dir.join("hooks.json");
+        std::fs::write(&cursor, r#"{"hooks":{"beforeShellExecution":[{"command":"./mine.sh"}]}}"#).unwrap();
+        let m = marker(addr, "cursor");
+        install(&cursor, &cursor_hooks(addr), &m).unwrap();
+        install(&cursor, &cursor_hooks(addr), &m).unwrap();
+        let doc = read_json(&cursor).unwrap();
+        assert_eq!(doc["version"], 1);
+        assert_eq!(doc["hooks"]["beforeShellExecution"].as_array().unwrap().len(), 2);
+        uninstall(&cursor, &m).unwrap();
+        assert_eq!(read_json(&cursor).unwrap()["hooks"]["beforeShellExecution"][0]["command"], "./mine.sh");
+
+        let agy = dir.join("agy.json");
+        std::fs::write(&agy, r#"{"mine":{"Stop":[]}}"#).unwrap();
+        set_entry(&agy, "agent-tower", Some(&antigravity_hooks(addr))).unwrap();
+        assert!(is_installed(&agy, &marker(addr, "antigravity")));
+        set_entry(&agy, "agent-tower", None).unwrap();
+        assert_eq!(read_json(&agy).unwrap(), json!({ "mine": { "Stop": [] } }));
+
+        let copilot: Value = serde_json::from_str(&copilot_hook_file(addr)).unwrap();
+        assert!(copilot["hooks"]["PreToolUse"][0]["bash"].as_str().unwrap().contains(&marker(addr, "copilot")));
+        std::fs::remove_dir_all(dir).ok();
+    }
+}

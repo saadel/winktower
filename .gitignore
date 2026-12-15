@@ -1,0 +1,3 @@
+target/
+apps/bar/target/
+*.json.bak
