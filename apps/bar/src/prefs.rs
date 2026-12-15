@@ -441,12 +441,16 @@ fn agents(s: &Bar, p: &Palette) -> El {
     for h in shown {
         let agent = h.agent;
         let note = match agent {
-            Agent::Codex => "After connecting, approve it once in Codex: Settings → Hooks",
+            Agent::Codex => "After connecting, trust it once in Codex: Settings → Hooks",
             _ if NOT_YET.contains(&agent) => "Not yet",
             Agent::Antigravity => "Asks here about every command and edit",
             _ => "Not connected",
         };
-        let (status, color) = if h.installed {
+        // Codex skips our hooks until they're trusted there, so wait to hear from it.
+        let heard = s.snap.sessions.iter().any(|x| x.agent == agent) || s.snap.history.iter().any(|x| x.approval.agent == agent);
+        let (status, color) = if h.installed && agent == Agent::Codex && !heard {
+            ("Almost there: trust it in Codex, under Settings → Hooks", p.amber)
+        } else if h.installed {
             ("Connected", p.green)
         } else {
             (note, p.dim)

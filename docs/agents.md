@@ -55,7 +55,8 @@ stay in Codex.
 - Antigravity 2.38: `run_command` denied with a reason, then allowed, from Winktower.
 - Codex 0.178 (the engine inside the ChatGPT app, driven through its app server): a command allowed,
   a command denied with a reason Codex repeated, a patch allowed, and a request handed back, which
-  Codex then asked itself. The trust step in its window was not part of that.
+  Codex then asked itself. Then live after Connect and trusting the hooks in the app: one command
+  allowed on the Mac, one denied with a reason from the iPhone.
 - OpenCode 2.4.6: a real `shell` request (`opencode run`) was held and allowed from the panel.
 - Claude "Don't ask again": the suggested session permissions were applied; the next edit didn't ask.
 - Rune dropdown: a real `claude -p` Bash request was allowed from the dropdown.
