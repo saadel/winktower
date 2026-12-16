@@ -29,7 +29,8 @@ one place. No account, server or analytics.
 | Claude Code | Yes | Yes |
 | Codex | Yes, once you trust the hooks | No |
 | OpenCode 2, Antigravity | Yes | No |
-| Cursor, GitHub Copilot | Not yet | Not yet |
+
+More agents are on the way.
 
 ## Install
 
