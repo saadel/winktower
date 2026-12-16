@@ -20,7 +20,8 @@ one place. No account, server or analytics.
 
 - Allow, deny with a reason, answer questions and approve plans
 - See who is working, done or waiting; open Claude Code threads in Claude desktop
-- Answer from your phone, behind Face ID, over your own [Tailscale](https://tailscale.com) network
+- Answer from your phone over your own [Tailscale](https://tailscale.com) network, with an optional
+  Face ID lock
 - If Winktower isn't running, agents ask in their own window as usual
 
 | Agent | Requests | Questions and plans |
@@ -64,7 +65,8 @@ Allowing a request lets an agent run commands on your computer.
 
 - The server listens on `127.0.0.1` only and refuses web pages and unpaired devices. **Never expose
   its port to the internet.**
-- Phones connect through Tailscale with revocable tokens and ask for Face ID or the passcode.
+- Phones connect through Tailscale with revocable tokens. They ask for Face ID or the passcode before
+  answering; you can turn that off.
 - With a phone paired, notification text, including the start of the command, goes through Expo and
   Apple or Google. Without one, nothing leaves your computer.
 
