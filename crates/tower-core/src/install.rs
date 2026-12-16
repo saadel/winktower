@@ -230,7 +230,7 @@ mod tests {
         // A user hook that must survive.
         std::fs::write(
             &path,
-            r#"{"model":"opus","hooks":{"Stop":[{"matcher":"","hooks":[{"type":"command","command":"say done"}]}]}}"#,
+            r#"{"theme":"dark","model":"opus","hooks":{"Stop":[{"matcher":"","hooks":[{"type":"command","command":"say done"}]}]}}"#,
         )
         .unwrap();
 
@@ -239,7 +239,7 @@ mod tests {
         install(&path, &claude_hooks(addr), &m).unwrap();
         install(&path, &claude_hooks(addr), &m).unwrap();
         let doc = read_json(&path).unwrap();
-        assert_eq!(doc["model"], "opus");
+        assert_eq!(doc.as_object().unwrap().keys().collect::<Vec<_>>(), ["theme", "model", "hooks"], "order kept");
         assert_eq!(doc["hooks"]["Stop"].as_array().unwrap().len(), 2, "user hook + ours, once");
         assert_eq!(doc["hooks"]["PermissionRequest"].as_array().unwrap().len(), 1);
 

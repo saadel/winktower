@@ -3,6 +3,8 @@
 import { fetch as streamingFetch } from 'expo/fetch';
 import * as SecureStore from 'expo-secure-store';
 
+import { decideSample, restartSample, sampleState, watchSample } from './sample';
+
 /** As serialized. (`claude` is only the URL and session-key slug.) */
 export type Agent = 'claude_code' | 'codex' | 'opencode' | 'cursor' | 'copilot' | 'antigravity';
 
@@ -100,6 +102,17 @@ export async function getCreds(): Promise<Creds | null> {
   return creds ?? null;
 }
 
+/** Stands in for a Mac, in memory only: closing the app ends it. */
+const SAMPLE: Creds = { baseUrl: 'sample', token: 'sample', deviceId: 'sample' };
+export const isSample = () => creds === SAMPLE;
+
+/** Try the app without a Mac. Never takes the place of a real one. */
+export async function startSample(): Promise<void> {
+  if ((await getCreds()) && !isSample()) return;
+  restartSample();
+  creds = SAMPLE;
+}
+
 /** The token goes wherever this points, so: HTTPS, or a local address while developing. */
 export function normalizeBaseUrl(input: string): string {
   const url = input.trim().replace(/\/+$/, '');
@@ -145,6 +158,10 @@ export async function pair(address: string, code: string, name: string): Promise
 /** Revoke on the Mac, then forget. Returns false if the Mac couldn't be told. */
 export async function unpair(): Promise<boolean> {
   const old = await getCreds();
+  if (isSample()) {
+    creds = undefined;
+    return true;
+  }
   const told =
     !old ||
     (await request(old, `/api/devices/${old.deviceId}`, 'DELETE').then(
@@ -156,10 +173,11 @@ export async function unpair(): Promise<boolean> {
   return told;
 }
 
-export const getState = (): Promise<Snapshot> => authed('/api/state');
+export const getState = async (): Promise<Snapshot> => (isSample() ? sampleState() : authed('/api/state'));
 
 /** `gone`: answered elsewhere, timed out or withdrawn. */
 export async function decide(id: string, decision: Decision): Promise<'sent' | 'gone'> {
+  if (isSample()) return decideSample(id, decision);
   try {
     await authed(`/api/approvals/${encodeURIComponent(id)}`, 'POST', decision);
     return 'sent';
@@ -180,6 +198,7 @@ export type Notify = { requests: boolean; questions: boolean; finished: boolean 
 
 export async function getNotify(): Promise<Notify | undefined> {
   const me = (await getCreds())?.deviceId;
+  if (isSample()) return undefined;
   const devices: { id: string; notify?: Notify }[] = await authed('/api/devices');
   return devices.find((d) => d.id === me)?.notify;
 }
@@ -195,6 +214,7 @@ const SILENT_MS = 12_000;
 export async function watchEvents(onSnapshot: (s: Snapshot) => void, signal: AbortSignal): Promise<void> {
   const creds = await getCreds();
   if (!creds || signal.aborted) return;
+  if (isSample()) return watchSample(onSnapshot, signal);
   const abort = new AbortController();
   const stop = () => abort.abort();
   signal.addEventListener('abort', stop);

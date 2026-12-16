@@ -281,7 +281,7 @@ fn save(inner: &Inner) {
 }
 
 /// Owner-only, via a temp file and rename.
-fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }

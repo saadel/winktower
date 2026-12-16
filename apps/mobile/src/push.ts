@@ -3,7 +3,7 @@ import * as Notifications from 'expo-notifications';
 import { AndroidImportance, AndroidNotificationVisibility } from 'expo-notifications';
 import { Platform } from 'react-native';
 
-import { setPushToken } from './api';
+import { isSample, setPushToken } from './api';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -16,6 +16,7 @@ Notifications.setNotificationHandler({
 
 /** Ask for permission and tell the tower where to push. Returns what happened, for Settings. */
 export async function registerPush(): Promise<string> {
+  if (isSample()) return 'Starts once you pair with your Mac.';
   try {
     if (Platform.OS === 'android') {
       // Matches `channelId` in push.rs. Commands stay off the lock screen.

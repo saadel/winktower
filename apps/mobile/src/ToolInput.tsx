@@ -7,13 +7,16 @@ import { Group, styles, useColors } from './ui';
 
 const ORDER = ['command', 'plan', 'file_path', 'old_string', 'new_string', 'content', 'edits'];
 const rank = (key: string) => (ORDER.indexOf(key) + 1 || ORDER.length + 1);
+/** Spells out control characters and text-direction marks, which can make a command look like another. */
+const visible = (s: string) =>
+  s.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (ch) => `\\u{${ch.charCodeAt(0).toString(16)}}`);
 /** Laying out thousands of lines stalls the screen, so they come a page at a time. */
 const PAGE = 300;
 
 function Code({ text, sign, color }: { text: string; sign?: string; color?: string }) {
   const c = useColors();
   const [shown, setShown] = useState(PAGE);
-  const lines = text.split('\n');
+  const lines = visible(text).split('\n');
   const left = lines.length - shown;
   return (
     <>
@@ -40,7 +43,7 @@ function Field({ name, value }: { name: string; value: unknown }) {
   return (
     <View style={styles.row}>
       <Text style={[styles.small, { color: c.dim }]}>{name.replaceAll('_', ' ')}</Text>
-      <Text selectable style={{ fontSize: 15, lineHeight: 21, color: c.text }}>{typeof value === 'string' ? value : JSON.stringify(value, null, 2)}</Text>
+      <Text selectable style={{ fontSize: 15, lineHeight: 21, color: c.text }}>{typeof value === 'string' ? visible(value) : JSON.stringify(value, null, 2)}</Text>
     </View>
   );
 }

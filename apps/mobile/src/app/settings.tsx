@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Alert, ScrollView, Switch, Text, View } from 'react-native';
 
-import { getCreds, getNotify, Notify, setNotify, unpair } from '../api';
+import { getCreds, getNotify, isSample, Notify, setNotify, unpair } from '../api';
 import { gateEnabled, setGate } from '../gate';
 import { registerPush } from '../push';
 import { Button, Group, styles, useColors } from '../ui';
@@ -32,7 +32,7 @@ export default function Settings() {
 
   useEffect(() => {
     gateEnabled().then(setGateState);
-    getCreds().then((creds) => setMac(creds?.baseUrl.replace('https://', '') ?? 'Not paired'));
+    getCreds().then((creds) => setMac(isSample() ? 'Sample requests' : creds?.baseUrl.replace('https://', '') ?? 'Not paired'));
     registerPush().then(setPush);
     getNotify().then(setNews, () => {});
   }, []);
@@ -68,7 +68,7 @@ export default function Settings() {
       </Group>
       <Group title="Paired with">
         <View style={styles.row}><Text selectable style={[styles.body, { color: c.text }]}>{mac}</Text></View>
-        <Button quiet label="Unpair this phone" textColor={c.red} onPress={askForget} />
+        <Button quiet label={isSample() ? 'Leave the samples' : 'Unpair this phone'} textColor={c.red} onPress={isSample() ? forget : askForget} />
       </Group>
     </ScrollView>
   );

@@ -2,7 +2,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Platform, ScrollView, Text, TextInput } from 'react-native';
 
-import { ApiError, getCreds, pair } from '../api';
+import { ApiError, getCreds, isSample, pair, startSample } from '../api';
 import { Button, Group, Scene, styles, useColors } from '../ui';
 
 /** The Mac shows the code as "028 247". */
@@ -15,7 +15,7 @@ export default function Pair() {
   const [url, setUrl] = useState(link.url ?? '');
   const [code, setCode] = useState(digits(link.code ?? ''));
   const [name, setName] = useState(Platform.OS === 'ios' ? 'iPhone' : 'Android phone');
-  const [current, setCurrent] = useState<string>();
+  const [current, setCurrent] = useState<string | null>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -28,7 +28,7 @@ export default function Pair() {
   }
 
   useEffect(() => {
-    getCreds().then((creds) => setCurrent(creds?.baseUrl));
+    getCreds().then((creds) => setCurrent(isSample() ? null : (creds?.baseUrl ?? null)));
   }, []);
 
   const submit = async () => {
@@ -43,6 +43,8 @@ export default function Pair() {
       setBusy(false);
     }
   };
+
+  const trySample = () => startSample().then(() => router.dismissTo('/'));
 
   const input = [styles.input, { color: c.text }];
   return (
@@ -60,6 +62,7 @@ export default function Pair() {
       {current && <Text style={[styles.small, styles.caption, { color: c.amber }]}>This phone is paired with {current}. Pairing again replaces that.</Text>}
       {!!error && <Text accessibilityLiveRegion="polite" style={[styles.caption, { fontSize: 15, color: c.red }]}>{error}</Text>}
       <Button label={busy ? 'Pairing…' : 'Pair'} color={c.green} textColor={c.onGreen} onPress={submit} disabled={busy || !url || code.length !== 6} />
+      {current === null && <Button quiet label="Try it with sample requests" textColor={c.blue} disabled={busy} onPress={trySample} />}
     </ScrollView>
   );
 }

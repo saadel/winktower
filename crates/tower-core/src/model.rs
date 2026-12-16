@@ -199,7 +199,7 @@ impl Approval {
                             .collect();
                         format!("access to {}", dirs.join(", "))
                     }
-                    "setMode" if str_of(s, "mode").as_deref() == Some("acceptEdits") => "auto-accept edits".into(),
+                    "setMode" if str_of(s, "mode").as_deref() == Some("acceptEdits") => "all edits".into(),
                     _ => return None,
                 };
                 let scope = match str_of(s, "destination").as_deref() {
@@ -219,8 +219,31 @@ impl Approval {
     pub fn detail(&self) -> String {
         let mut out = String::new();
         write_detail(&self.tool_input, &mut out);
-        if out.is_empty() { self.summary.clone() } else { out }
+        if out.is_empty() { self.summary.clone() } else { visible(&out) }
     }
+
+    /// Whether `summary` alone, at notification size, shows everything that would be approved.
+    pub fn fits_notification(&self) -> bool {
+        self.summary.chars().count() <= 140
+            && self.summary.lines().count() <= 2
+            && self.tool_input.as_object().is_some_and(|o| {
+                o.get("command").and_then(Value::as_str) == Some(&self.summary)
+                    && o.keys().all(|k| k == "command" || k == "description")
+            })
+    }
+}
+
+/// Spells out characters that could make a command look like a different one: control
+/// characters, and the marks that reverse text direction.
+pub(crate) fn visible(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            '\n' | '\t' => c.to_string(),
+            '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => c.escape_unicode().to_string(),
+            c if c.is_control() => c.escape_unicode().to_string(),
+            c => c.to_string(),
+        })
+        .collect()
 }
 
 fn write_detail(v: &Value, out: &mut String) {
@@ -236,6 +259,7 @@ fn write_detail(v: &Value, out: &mut String) {
         "old_string" => 2,
         "new_string" | "content" => 3,
         "edits" => 4,
+        "description" => 6,
         _ => 5,
     };
     let mut fields: Vec<_> = map.iter().collect();
@@ -417,5 +441,24 @@ mod tests {
             detail(&json!({ "file_path": "/a.rs", "edits": [{ "new_string": "b\nc", "old_string": "a" }], "replace_all": true })),
             "/a.rs\n\n- a\n+ b\n+ c\nreplace_all: true"
         );
+        assert_eq!(visible("ls\u{202e}\r\n\tx"), "ls\\u{202e}\\u{d}\n\tx");
+    }
+
+    #[test]
+    fn only_a_request_shown_whole_fits_a_notification() {
+        let fits = |tool: &str, input: Value| {
+            Approval {
+                id: Uuid::nil(), session_key: String::new(), agent: Agent::ClaudeCode, project: String::new(),
+                tool_name: tool.into(), summary: crate::adapters::summarize(tool, &input), tool_input: input,
+                created_at: Utc::now(), suggestions: Vec::new(), always_label: None,
+            }
+            .fits_notification()
+        };
+        assert!(fits("Bash", json!({ "command": "npm test", "description": "Run tests" })));
+        assert!(!fits("Bash", json!({ "command": "npm test", "dangerouslyDisableSandbox": true })));
+        assert!(!fits("Bash", json!({ "command": format!("echo {}; rm -rf ~", "x".repeat(140)) })));
+        assert!(!fits("Bash", json!({ "command": "echo hi\n\n\nrm -rf ~" })));
+        assert!(!fits("Bash", json!({ "command": "ls \u{202e}x" })));
+        assert!(!fits("Write", json!({ "file_path": "/a", "content": "b" })));
     }
 }

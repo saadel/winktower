@@ -3,6 +3,8 @@ import * as LocalAuthentication from 'expo-local-authentication';
 import * as SecureStore from 'expo-secure-store';
 import { Alert } from 'react-native';
 
+import { isSample } from './api';
+
 const KEY = 'gate';
 
 export const gateEnabled = async () => (await SecureStore.getItemAsync(KEY)) !== 'off';
@@ -17,6 +19,8 @@ async function authenticate(promptMessage: string): Promise<boolean> {
 }
 
 export async function passGate(promptMessage: string): Promise<boolean> {
+  // Samples run nothing, so a phone with no passcode can still try them.
+  if (isSample() && (await LocalAuthentication.getEnrolledLevelAsync()) === LocalAuthentication.SecurityLevel.NONE) return true;
   return (await gateEnabled()) ? authenticate(promptMessage) : true;
 }
 

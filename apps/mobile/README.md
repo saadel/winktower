@@ -3,6 +3,9 @@
 Answer your coding agents' permission requests from your phone. The Mac's tray app stays in
 charge; this is a remote control for it. iOS and Android (Expo, expo-router).
 
+**No Mac at hand?** Press *Try it with sample requests* on the first screen. It's a pretend Mac in
+the phone's memory (`src/sample.ts`): nothing is saved, sent or run.
+
 ## Set up
 
 1. **Tailscale** on the Mac and the phone, signed into the same tailnet. In the admin console,
@@ -31,6 +34,9 @@ curl -s -X DELETE -H "$AUTH" http://127.0.0.1:47821/api/devices/<id>   # revoke
 ## Build
 
 Push and Face ID need your own build; Expo Go can do neither fully.
+
+First make the project yours. In `app.json`, remove `owner` and `extra.eas`, and change
+`ios.bundleIdentifier` and `android.package` to ids of your own. In `eas.json`, remove `submit`.
 
 ```bash
 npm install

@@ -6,7 +6,7 @@ edition = "2024"
 license = "MIT"
 
 # Its own workspace: Rune needs `[patch.crates-io]` entries at the workspace root, and we keep
-# those away from the Tauri app's dependency graph.
+# those away from the core.
 [workspace]
 
 [profile.release]

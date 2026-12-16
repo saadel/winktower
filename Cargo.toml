@@ -13,7 +13,8 @@ license = "MIT"
 tower-core = { path = "crates/tower-core" }
 anyhow = "1"
 serde = { version = "1", features = ["derive", "rc"] }
-serde_json = "1"
+# preserve_order: Connect rewrites people's own settings files, so their keys must stay put.
+serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "signal", "process", "io-util"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }

@@ -89,7 +89,7 @@ pub(crate) fn summarize(tool: &str, input: &Value) -> String {
         let compact = input.to_string();
         format!("{tool} {compact}")
     });
-    truncate(&line, 300)
+    truncate(&crate::model::visible(&line), 300)
 }
 
 /// `apply_patch src/a.rs, src/b.rs` from the patch's `*** Update/Add/Delete File:` lines.

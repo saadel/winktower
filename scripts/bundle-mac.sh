@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../apps/bar"
 
-cargo build --release
+cargo build --release --locked
 APP="target/release/Winktower.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -29,6 +29,10 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
-# Ad-hoc signature so the notification center accepts the bundle.
-codesign --force --sign - "$APP" >/dev/null 2>&1 || true
+# Notifications need a signature: yours for a release (SIGN_AS, see release-mac.sh), else ad-hoc.
+if [ -n "${SIGN_AS:-}" ]; then
+  codesign --force --options runtime --timestamp --sign "$SIGN_AS" "$APP"
+else
+  codesign --force --sign - "$APP"
+fi
 echo "built: $(pwd)/$APP"

@@ -118,7 +118,8 @@ fn wanted(a: &Approval) -> bool {
     if a.tool_label() == "question" { on.questions } else { on.requests }
 }
 
-/// Post a notification with Allow / Deny buttons. Skipped outside a `.app` bundle (macOS
+/// Post a notification with Allow / Deny buttons. Allow is there only when the notification
+/// shows the whole request; otherwise Review opens the panel. Skipped outside a `.app` bundle (macOS
 /// can't post from a bare binary).
 fn notify(a: &Approval) -> bool {
     if !rune_notify::available() {
@@ -131,10 +132,13 @@ fn notify(a: &Approval) -> bool {
     if !a.questions().is_empty() {
         return rune_notify::post(&n.sound(settings::get().sound));
     }
-    let n = n.action("allow", "Allow");
     let n = match a.always_label() {
-        Some(_) => n.action("always", "Allow, don't ask again"),
-        None => n,
+        _ if !a.fits_notification() => n.action("review", "Review"),
+        Some(rule) => n
+            .body(format!("{}: {}\nDon't ask again allows {rule}", a.tool_label(), a.summary))
+            .action("allow", "Allow")
+            .action("always", "Allow, don't ask again"),
+        None => n.action("allow", "Allow"),
     };
     let n = n
         .action("deny", "Deny")
@@ -160,7 +164,7 @@ fn install_notification_actions(store: Arc<Store>, me: AppHandle<Bar>) {
                 let reason = click.input("reason").map(str::trim).filter(|r| !r.is_empty()).map(str::to_owned);
                 store.decide(id, Decision::Deny { message: reason });
             }
-            // A click on the notification itself opens the panel.
+            // Review, or a click on the notification itself, opens the panel.
             _ => me.update(|s, _| s.open_panel(Tab::Now, true)),
         }
     });

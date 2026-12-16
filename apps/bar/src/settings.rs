@@ -158,15 +158,10 @@ fn read_json<T: for<'de> Deserialize<'de>>(name: &str) -> Option<T> {
     }
 }
 
-/// Write via a temp file and rename, so a crash never leaves half a file.
+/// Owner-only: history holds the commands agents asked to run.
 fn write_json<T: Serialize + ?Sized>(name: &str, value: &T) {
-    let dir = data_dir();
-    let result = std::fs::create_dir_all(&dir).and_then(|_| {
-        let tmp = dir.join(format!(".{name}.tmp"));
-        std::fs::write(&tmp, serde_json::to_vec_pretty(value).unwrap_or_default())?;
-        std::fs::rename(tmp, dir.join(name))
-    });
-    if let Err(e) = result {
+    let bytes = serde_json::to_vec_pretty(value).unwrap_or_default();
+    if let Err(e) = tower_core::devices::write_private(&data_dir().join(name), &bytes) {
         eprintln!("winktower: couldn't save {name}: {e}");
     }
 }

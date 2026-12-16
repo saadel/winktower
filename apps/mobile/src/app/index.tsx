@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 
 import { answerRequest } from '../answer';
-import { AGENT_LABEL, Approval, Decision, getCreds, headline, PRIORITY, questionsOf, Session, SessionState, Snapshot } from '../api';
+import { AGENT_LABEL, Approval, Decision, getCreds, headline, isSample, PRIORITY, questionsOf, Session, SessionState, Snapshot, startSample } from '../api';
 import { DenySheet } from '../DenySheet';
 import { registerPush } from '../push';
 import { QuestionForm } from '../QuestionForm';
@@ -79,12 +79,21 @@ function List() {
         <Scene big={approvals.length + sessions.length === 0} {...scene(snapshot, error && (unpaired ? 'unpaired' : 'unreachable'), ago(at, now))} />
         {unpaired && <Button label="Pair again" color={c.green} textColor={c.onGreen} onPress={() => router.push('/pair')} />}
 
+        {isSample() && <Text style={[styles.small, { color: c.dim, textAlign: 'center' }]}>These are samples. Nothing here runs.</Text>}
+
         {approvals.map((a) => <Request key={a.id} approval={a} now={now} />)}
 
         {sessions.length > 0 && (
           <Group title={approvals.length > 0 ? 'Other sessions' : 'Sessions'}>
             {sessions.map((s) => <SessionRow key={s.key} session={s} now={now} />)}
           </Group>
+        )}
+
+        {isSample() && (
+          <View>
+            {snapshot && approvals.length === 0 && <Button quiet label="Show the samples again" textColor={c.blue} onPress={startSample} />}
+            <Button quiet label="Pair with your Mac" textColor={c.blue} onPress={() => router.push('/pair')} />
+          </View>
         )}
       </ScrollView>
     </>
