@@ -8,19 +8,16 @@ the phone's memory (`src/sample.ts`): nothing is saved, sent or run.
 
 ## Set up
 
-1. **Tailscale** on the Mac and the phone, signed into the same tailnet. In the admin console,
-   enable MagicDNS and HTTPS certificates.
-2. On the Mac, with Winktower running:
-   ```bash
-   tailscale serve --bg http://127.0.0.1:47821
-   ```
-   The tower is now `https://<mac>.<tailnet>.ts.net`, for your tailnet only.
-   Stop with `tailscale serve reset`. **Never** use `tailscale funnel` (public internet) or
-   `tailscale serve --tcp` / `--tls-terminated-tcp` (raw forwarding makes remote requests look
-   local and skips authentication).
-3. **Pair:** on the Mac, Winktower → Settings → Devices → *Pair a phone*. In the phone app
-   enter the address and the 6-digit code, or open the copied `winktower://` link on the phone.
-   Codes work once, last 5 minutes and die after 5 wrong guesses.
+On the Mac, open Winktower → Settings → Devices. It checks Tailscale and shows the next step:
+install it, turn it on, or let your phone reach this Mac. Then press *Pair a phone* and scan the code
+with the phone's camera. The phone needs Tailscale too, signed in to the same account.
+
+Codes work once, last 5 minutes and die after 5 wrong guesses.
+
+By hand, "let your phone reach this Mac" is `tailscale serve --bg http://127.0.0.1:47821`, which makes
+it `https://<mac>.<tailnet>.ts.net` for your tailnet only. Undo it with `tailscale serve --https=443 off`.
+**Never** use `tailscale funnel` (public internet) or `tailscale serve --tcp` /
+`--tls-terminated-tcp` (raw forwarding makes remote requests look local and skips authentication).
 
 Headless (`towerd`), from the same machine:
 

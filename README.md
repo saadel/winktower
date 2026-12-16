@@ -52,7 +52,8 @@ cd winktower
 open apps/bar/target/release/Winktower.app
 ```
 
-Then open Settings → Agents and press **Connect**.
+Then open Settings → Agents and press **Connect**. If the agent needs anything else from you, such as
+trusting the hooks in Codex, Winktower shows the step.
 
 **What Connect changes:** it adds hooks to that agent's own settings, such as
 `~/.claude/settings.json`. Your other settings stay, and a `.bak` copy is saved next to the file.
@@ -139,7 +140,6 @@ that name, so existing pairings and connections go on working.
 
 - A signed download for Mac
 - A public TestFlight link
-- A QR code for pairing
 - Jump from a session to its terminal
 
 ## License

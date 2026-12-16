@@ -4,7 +4,7 @@
 use chrono::{DateTime, Duration, Local, Utc};
 use rune::tok::{self, Family, type_};
 use rune::{Color, Cx, El, ScrollSpec, TextEdit, Transition, col, el, icon, row, spacer, text, text_input};
-use tower_core::{Agent, Approval, Choice, Decision, HistoryEntry, Outcome, Question, Session, SessionState, Snapshot};
+use tower_core::{Agent, Approval, Choice, Decision, HistoryEntry, Outcome, Question, Session, SessionState, Snapshot, tailnet::Tailnet};
 
 use crate::{Bar, Tab, icons, prefs, settings};
 
@@ -30,6 +30,7 @@ const DETAIL_MAX_H: f32 = 240.0;
 const DRAFT_H: f32 = 30.0;
 const COMPACT_HEADER_H: f32 = 36.0;
 const EMPTY_H: f32 = 176.0;
+const NOTICE_H: f32 = 34.0;
 const MIN_H: f32 = 150.0;
 const MAX_H: f32 = 540.0;
 /// Characters of mono text per summary line at this width (12pt mono ≈ 7.2pt per glyph).
@@ -63,6 +64,9 @@ pub fn panel_height(s: &Bar) -> f32 {
             }
             if others == 0 && snap.approvals.is_empty() {
                 h += EMPTY_H;
+            }
+            if prefs::phone_cut_off(s) {
+                h += NOTICE_H + GAP;
             }
         }
         Tab::History => {
@@ -303,6 +307,18 @@ fn tabs(s: &Bar, p: &Palette) -> El {
 fn now_body(s: &Bar, p: &Palette) -> El {
     let snap = &s.snap;
     let mut body = col().key("body-now").w_full().grow(1.0).scroll(ScrollSpec::default()).px(PAD);
+    if prefs::phone_cut_off(s) {
+        body = body.child(row().key("phone-cut-off").role("button").label("Fix the phone connection").focusable(true)
+            .w_full().h(NOTICE_H).mb(GAP).px(10.0).gap(8.0).center_y().radius(8.0).fill(p.card).hover_fill(p.hover).border(1.0, p.border)
+            .child(icon(&icons::PHONE, 13.0).color(p.amber))
+            .child(text("Your phone can't reach this Mac").font(type_::LABEL).color(p.text))
+            .child(spacer())
+            .child(text("Fix").font(type_::LABEL).color(p.blue))
+            .on_press(|s: &mut Bar| {
+                s.prefs.page = prefs::Page::Devices;
+                prefs::open(s);
+            }));
+    }
     if !snap.approvals.is_empty() {
         let mut cards = col().key("approvals").w_full().gap(GAP);
         for (i, a) in snap.approvals.iter().enumerate() {
@@ -322,13 +338,16 @@ fn now_body(s: &Bar, p: &Palette) -> El {
         }
         body = body.child(rows);
     } else if snap.approvals.is_empty() {
+        let untrusted = s.prefs.agents.iter().find(|a| a.untrusted);
         let connected: Vec<_> = s.prefs.agents.iter().filter(|a| a.installed).map(|a| a.agent.label()).collect();
+        let setup = |label| prefs::button("setup-agents", label, p).on_press(|s: &mut Bar| {
+            s.prefs.page = prefs::Page::Agents;
+            prefs::open(s);
+        });
         body = body.child(match connected.as_slice() {
-            [] => empty("No agents connected", "Connect one to see its requests here.".into(), p)
-                .child(prefs::button("connect-first", "Connect an agent", p).on_press(|s: &mut Bar| {
-                    s.prefs.page = prefs::Page::Agents;
-                    prefs::open(s);
-                })),
+            _ if let Some(h) = untrusted => empty("One step left", format!("Trust Winktower in {}, so it can ask here.", h.agent.label()), p)
+                .child(setup("Finish setup")),
+            [] => empty("No agents connected", "Connect one to see its requests here.".into(), p).child(setup("Connect an agent")),
             [one] => empty("All quiet", format!("{one} is connected. Its requests show up here."), p),
             [a, b] => empty("All quiet", format!("{a} and {b} are connected."), p),
             many => empty("All quiet", format!("{} agents are connected.", many.len()), p),
@@ -652,6 +671,13 @@ pub const SCENES: &[(&str, fn(&mut Bar))] = &[
     ("settings-requests", |s| prefs::scene(s, prefs::Page::Requests, true)),
     ("settings-agents", |s| prefs::scene(s, prefs::Page::Agents, true)),
     ("settings-devices", |s| prefs::scene(s, prefs::Page::Devices, true)),
+    ("setup-codex", |s| prefs::scene_untrusted(s, false)),
+    ("setup-codex-panel", |s| prefs::scene_untrusted(s, true)),
+    ("setup-tailscale", |s| prefs::scene_tailnet(s, Tailnet::Missing)),
+    ("setup-tailscale-off", |s| prefs::scene_tailnet(s, Tailnet::Off)),
+    ("setup-share", |s| prefs::scene_tailnet(s, Tailnet::Unshared)),
+    ("setup-public", |s| prefs::scene_tailnet(s, Tailnet::Public)),
+    ("phone-cut-off", |s| { prefs::scene_tailnet(s, Tailnet::Off); s.scene_prefs = false; s.snap = demo(false); }),
     ("settings-shortcuts", |s| prefs::scene(s, prefs::Page::Shortcuts, true)),
     ("settings-about", |s| prefs::scene(s, prefs::Page::About, true)),
     ("settings-agents-all", |s| { prefs::scene(s, prefs::Page::Agents, true); s.prefs.all_agents = true; }),

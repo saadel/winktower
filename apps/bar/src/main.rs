@@ -190,6 +190,7 @@ impl Bar {
                 if self.snap.sessions.is_empty() {
                     prefs::refresh_agents(self); // the empty panel says what's connected
                 }
+                prefs::check_tailnet(self); // and whether a paired phone is cut off
                 // Requests waiting: always land on them.
                 if !self.snap.approvals.is_empty() {
                     self.tab = Tab::Now;

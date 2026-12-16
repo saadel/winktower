@@ -17,7 +17,16 @@ pub fn start(store: Arc<Store>, me: AppHandle<Bar>) {
     store.seed_history(settings::load_history());
     // Seeded before anyone listens for changes, so the panel is told here.
     me.update(|s, _| s.snap = s.store.snapshot());
+    // Loading makes the token, so without one this is the first start ever: show where we live.
+    let first = !settings::data_dir().join(tower_core::devices::LOCAL_TOKEN_FILE).exists();
     store.devices.load(&settings::data_dir());
+    me.update(move |s, _| {
+        prefs::refresh_agents(s);
+        prefs::check_tailnet(s);
+        if first {
+            s.open_panel(Tab::Now, false);
+        }
+    });
 
     std::thread::Builder::new()
         .name("tower-server".into())

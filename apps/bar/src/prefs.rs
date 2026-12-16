@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use rune::tok::{Family, TextStyle, type_};
 use rune::{Color, Cx, El, Icon, LoginItemStatus, SharedWindowSpec, col, el, icon, row, spacer, text};
 use rune_kit::{Kit, SegmentedControl, Switch};
-use tower_core::{Agent, install};
+use tower_core::{Agent, install, tailnet::{self, Tailnet}};
 
 use crate::settings::{self, Appearance, OnRequest};
 use crate::ui::{Palette, ago};
@@ -61,6 +61,8 @@ pub struct AgentHook {
     pub agent: Agent,
     pub path: Option<PathBuf>,
     pub installed: bool,
+    /// Connected, but Codex skips our hooks until they're trusted there.
+    pub untrusted: bool,
     pub error: Option<String>,
 }
 
@@ -74,22 +76,27 @@ pub struct Prefs {
     pub all_agents: bool,
     pub login: Option<LoginItemStatus>,
     pub tailnet: Tailnet,
+    /// How the last "Turn on" went, when the user has to do something about it.
+    sharing: Sharing,
     /// What "Copy" last copied, so the button can say so.
     pub copied: Option<String>,
 }
 
-/// Whether phones can reach this Mac, as far as Tailscale tells.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub enum Tailnet {
+#[derive(Default, PartialEq)]
+enum Sharing {
     #[default]
-    Checking,
-    Missing,
-    SignedOut,
-    /// Signed in. `served` once `tailscale serve` forwards to the tower.
-    Up { url: String, served: bool },
+    Idle,
+    Working,
+    /// Tailscale wants the user to allow it on this page first.
+    Allow(String),
+    Failed(String),
 }
 
 static OPEN: AtomicBool = AtomicBool::new(false);
+/// Asking Tailscale now; its CLI can take seconds.
+static ASKING: AtomicBool = AtomicBool::new(false);
+/// How often the open window looks for a finished setup step.
+const POLL: std::time::Duration = std::time::Duration::from_secs(2);
 
 pub fn is_open() -> bool {
     OPEN.load(Ordering::Relaxed)
@@ -125,7 +132,9 @@ pub fn open(s: &mut Bar) {
     let w = me.open_shared_window(spec);
     w.focus();
     s.prefs.window = Some(w);
-    OPEN.store(true, Ordering::Relaxed);
+    if !OPEN.swap(true, Ordering::Relaxed) {
+        watch(me.clone());
+    }
 }
 
 /// Re-read things that can change outside the app: hook files and the login item.
@@ -136,23 +145,86 @@ fn refresh(s: &mut Bar) {
     check_tailnet(s);
 }
 
-/// Ask Tailscale off the UI thread: its CLI can take seconds.
-fn check_tailnet(s: &Bar) {
-    if let Some(me) = s.me.clone() {
+/// Setup steps are finished elsewhere (in Codex, in Tailscale), so notice by ourselves.
+fn watch(me: rune::AppHandle<Bar>) {
+    std::thread::spawn(move || {
+        while is_open() {
+            std::thread::sleep(POLL);
+            me.update(|s, _| match s.prefs.page {
+                Page::Agents if s.prefs.agents.iter().any(|h| h.untrusted) => refresh_agents(s),
+                Page::Devices if s.prefs.tailnet.broken() => check_tailnet(s),
+                _ => {}
+            });
+        }
+    });
+}
+
+/// Ask Tailscale off the UI thread.
+pub fn check_tailnet(s: &Bar) {
+    if let Some(me) = s.me.clone()
+        && !ASKING.swap(true, Ordering::Relaxed)
+    {
         std::thread::spawn(move || {
-            let found = tailnet();
-            me.update(move |s, _| s.prefs.tailnet = found);
+            let found = tailnet::check();
+            ASKING.store(false, Ordering::Relaxed);
+            me.update(move |s, _| {
+                if found != Tailnet::Unshared {
+                    s.prefs.sharing = Sharing::Idle;
+                }
+                s.prefs.tailnet = found;
+                s.refit();
+            });
         });
     }
 }
 
+fn share(s: &mut Bar) {
+    let Some(me) = s.me.clone() else { return };
+    s.prefs.sharing = Sharing::Working;
+    std::thread::spawn(move || {
+        let result = tailnet::share();
+        me.update(move |s, _| {
+            s.prefs.sharing = match result {
+                Ok(None) => Sharing::Idle,
+                Ok(Some(url)) => Sharing::Allow(url),
+                Err(e) => Sharing::Failed(e),
+            };
+            check_tailnet(s);
+        });
+    });
+}
+
+/// A paired phone that can't get through, as far as we know.
+pub fn phone_cut_off(s: &Bar) -> bool {
+    s.prefs.tailnet.broken() && s.store.devices.list().iter().any(|d| !d.revoked)
+}
+
 pub fn refresh_agents(s: &mut Bar) {
+    let before = std::mem::take(&mut s.prefs.agents);
     s.prefs.agents = CONNECTABLE.iter().map(|&agent| {
         let path = config_path(agent);
         let installed = path.as_deref().is_some_and(|p| is_connected(agent, p));
-        AgentHook { agent, path, installed, error: None }
+        let error = before.iter().find(|h| h.agent == agent).and_then(|h| h.error.clone());
+        AgentHook { agent, installed, untrusted: installed && untrusted(agent, path.as_deref()), path, error }
     }).collect();
 }
+
+fn untrusted(agent: Agent, path: Option<&std::path::Path>) -> bool {
+    agent == Agent::Codex && path.is_some_and(|p| !install::codex_trusts(p, &marker(agent)))
+}
+
+/// When we last heard from an agent, this run or in history.
+fn heard(s: &Bar, agent: Agent) -> Option<chrono::DateTime<chrono::Utc>> {
+    let live = s.snap.sessions.iter().filter(|x| x.agent == agent).map(|x| x.updated_at);
+    live.chain(s.snap.history.iter().filter(|h| h.approval.agent == agent).map(|h| h.closed_at)).max()
+}
+
+/// Open a page or an app with macOS's `open`.
+fn launch(args: &[&str]) {
+    let _ = std::process::Command::new("/usr/bin/open").args(args).spawn().map(|mut c| c.wait());
+}
+
+const CODEX_APP: &str = "/Applications/ChatGPT.app";
 
 /// Agents shown before "Show more". Connected ones always show.
 const AGENTS_SHOWN: usize = 3;
@@ -204,6 +276,7 @@ fn set_connected(s: &mut Bar, agent: Agent, on: bool) {
     };
     hook.error = result.err().map(|e| format!("{e:#}"));
     hook.installed = is_connected(agent, &path);
+    hook.untrusted = hook.installed && untrusted(agent, Some(&path));
     s.prefs.all_agents = true; // disconnecting mustn't make the row vanish
 }
 
@@ -232,18 +305,32 @@ pub fn scene(s: &mut Bar, page: Page, dark: bool) {
         demo_devices(s);
     }
     s.prefs.agents = vec![
-        AgentHook { agent: Agent::ClaudeCode, path: Some("~/.claude/settings.json".into()), installed: true, error: None },
-        AgentHook { agent: Agent::Codex, path: Some("~/.codex/hooks.json".into()), installed: false, error: None },
-        AgentHook { agent: Agent::OpenCode, path: Some("~/.config/opencode/plugins/agent-tower.js".into()), installed: true, error: None },
-        AgentHook { agent: Agent::Antigravity, path: Some("~/.gemini/config/hooks.json".into()), installed: false, error: None },
-        AgentHook { agent: Agent::Cursor, path: Some("~/.cursor/hooks.json".into()), installed: false, error: None },
-        AgentHook { agent: Agent::Copilot, path: Some("~/.copilot/hooks/agent-tower.json".into()), installed: false, error: None },
+        AgentHook { agent: Agent::ClaudeCode, path: Some("~/.claude/settings.json".into()), installed: true, untrusted: false, error: None },
+        AgentHook { agent: Agent::Codex, path: Some("~/.codex/hooks.json".into()), installed: false, untrusted: false, error: None },
+        AgentHook { agent: Agent::OpenCode, path: Some("~/.config/opencode/plugins/agent-tower.js".into()), installed: true, untrusted: false, error: None },
+        AgentHook { agent: Agent::Antigravity, path: Some("~/.gemini/config/hooks.json".into()), installed: false, untrusted: false, error: None },
+        AgentHook { agent: Agent::Cursor, path: Some("~/.cursor/hooks.json".into()), installed: false, untrusted: false, error: None },
+        AgentHook { agent: Agent::Copilot, path: Some("~/.copilot/hooks/agent-tower.json".into()), installed: false, untrusted: false, error: None },
     ];
+}
+
+/// Headless scene: Codex connected but not trusted yet, and nothing heard from anyone.
+pub fn scene_untrusted(s: &mut Bar, panel: bool) {
+    scene(s, Page::Agents, true);
+    s.scene_prefs = !panel;
+    s.snap = Default::default();
+    (s.prefs.agents[1].installed, s.prefs.agents[1].untrusted) = (true, true);
+}
+
+/// Headless scene: one step of getting a phone through.
+pub fn scene_tailnet(s: &mut Bar, tailnet: Tailnet) {
+    scene(s, Page::Devices, true);
+    s.prefs.tailnet = tailnet;
 }
 
 /// A paired phone and a pending code, in memory only.
 fn demo_devices(s: &mut Bar) {
-    s.prefs.tailnet = Tailnet::Up { url: "https://my-mac.tail1234.ts.net".into(), served: false };
+    s.prefs.tailnet = Tailnet::Ready { url: "https://my-mac.tail1234.ts.net".into() };
     let code = s.store.devices.start_pairing("").code;
     s.store.devices.pair(&code, "iPhone");
     s.store.devices.start_pairing("");
@@ -322,9 +409,9 @@ fn switch(label: &str, on: bool, enabled: bool, p: &Palette, k: &Kit, f: impl Fn
 }
 
 /// Copies `what`; says so until something else is copied.
-fn copy_button(s: &Bar, key: &str, what: String, p: &Palette) -> El {
+fn copy_button(s: &Bar, key: &str, label: &str, what: String, p: &Palette) -> El {
     let done = s.prefs.copied.as_ref() == Some(&what);
-    button(key, if done { "Copied" } else { "Copy" }, p).w(76.0).on_press(move |s: &mut Bar| {
+    button(key, if done { "Copied" } else { label }, p).w(76.0).on_press(move |s: &mut Bar| {
         copy(&what);
         s.prefs.copied = Some(what.clone());
     })
@@ -440,20 +527,17 @@ fn agents(s: &Bar, p: &Palette) -> El {
     let shown = if s.prefs.all_agents { all.iter().collect() } else { first };
     for h in shown {
         let agent = h.agent;
-        let note = match agent {
-            Agent::Codex => "After connecting, trust it once in Codex: Settings → Hooks",
-            _ if NOT_YET.contains(&agent) => "Not yet",
-            Agent::Antigravity => "Asks here about every command and edit",
-            _ => "Not connected",
-        };
-        // Codex skips our hooks until they're trusted there, so wait to hear from it.
-        let heard = s.snap.sessions.iter().any(|x| x.agent == agent) || s.snap.history.iter().any(|x| x.approval.agent == agent);
-        let (status, color) = if h.installed && agent == Agent::Codex && !heard {
-            ("Almost there: trust it in Codex, under Settings → Hooks", p.amber)
-        } else if h.installed {
-            ("Connected", p.green)
-        } else {
-            (note, p.dim)
+        let heard = heard(s, agent);
+        let (status, color) = match heard {
+            _ if h.untrusted => ("One step left".to_string(), p.amber),
+            Some(t) if h.installed => match ago(t).as_str() {
+                "now" => ("Connected · active now".into(), p.green),
+                t => (format!("Connected · last heard from {t} ago"), p.green),
+            },
+            None if h.installed => ("Connected".into(), p.green),
+            _ if NOT_YET.contains(&agent) => ("Not yet".into(), p.dim),
+            _ if agent == Agent::Antigravity => ("Asks here about every command and edit".into(), p.dim),
+            _ => ("Not connected".into(), p.dim),
         };
         let soon = !h.installed && NOT_YET.contains(&agent);
         let action = if soon {
@@ -470,6 +554,24 @@ fn agents(s: &Bar, p: &Palette) -> El {
                     .child(text(h.agent.label()).font(type_::TITLE).color(if soon { p.dim } else { p.text }))
                     .child(text(status).font(type_::LABEL).color(color).w_full().truncate_middle()))
                 .child(action));
+        // What to do next, until we've heard from it.
+        if h.untrusted {
+            let app = std::path::Path::new(CODEX_APP).exists();
+            let how = if app { "In Codex, open Settings → Hooks. In the terminal, type /hooks." } else { "Type /hooks in Codex." };
+            card = card.child(divider(p))
+                .child(hint("Codex only runs hooks you trust, so it can't ask here yet.", p))
+                .child(step(1, how, p))
+                .child(step(2, &format!("Trust the hooks that mention {}. That's Winktower, on this Mac.", tower_core::DEFAULT_ADDR), p));
+            card = if app {
+                card.child(row().w_full().gap(10.0).pt(2.0).center_y()
+                    .child(button("open-codex", "Open Codex", p).on_press(|_: &mut Bar| launch(&["codex://settings/hooks-settings"])))
+                    .child(col().grow(1.0).min_w(0.0).child(hint("This turns green by itself.", p))))
+            } else {
+                card.child(hint("This turns green by itself.", p))
+            };
+        } else if h.installed && heard.is_none() {
+            card = card.child(hint(format!("Start something in {} to try it. If it was already open, restart it first.", agent.label()), p));
+        }
         if let Some(e) = &h.error {
             card = card.child(text(e.clone()).font(type_::LABEL).color(p.red).w_full().wrap());
         }
@@ -484,32 +586,34 @@ fn agents(s: &Bar, p: &Palette) -> El {
         })
 }
 
-fn tailnet() -> Tailnet {
-    // Apps launched from Finder have a bare PATH.
-    let cli = [
-        "/usr/local/bin/tailscale",
-        "/opt/homebrew/bin/tailscale",
-        "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
-        "tailscale",
-    ];
-    let run = |args: &[&str]| cli.iter().find_map(|c| std::process::Command::new(c).args(args).output().ok());
-    let Some(out) = run(&["status", "--json"]) else { return Tailnet::Missing };
-    let status: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
-    let name = status["Self"]["DNSName"].as_str().unwrap_or_default().trim_end_matches('.');
-    if status["BackendState"] != "Running" || !name.ends_with(".ts.net") {
-        return Tailnet::SignedOut;
-    }
-    let served = run(&["serve", "status", "--json"])
-        .is_some_and(|o| String::from_utf8_lossy(&o.stdout).contains(tower_core::DEFAULT_ADDR));
-    Tailnet::Up { url: format!("https://{name}"), served }
+fn pair_link(code: &str, url: &str) -> String {
+    // A tailnet URL is `https://` + host name, so this is all the escaping it needs.
+    format!("winktower://pair?code={code}&url={}", url.replace(':', "%3A").replace('/', "%2F"))
 }
 
-fn pair_link(code: &str, url: Option<&str>) -> String {
-    match url {
-        // A tailnet URL is `https://` + host name, so this is all the escaping it needs.
-        Some(u) => format!("winktower://pair?code={code}&url={}", u.replace(':', "%3A").replace('/', "%2F")),
-        None => format!("winktower://pair?code={code}"),
+/// A numbered instruction.
+fn step(n: u8, what: &str, p: &Palette) -> El {
+    row().w_full().gap(8.0)
+        .child(text(format!("{n}.")).font(type_::LABEL).color(p.dim).w(14.0))
+        .child(col().grow(1.0).min_w(0.0).child(text(what.to_string()).font(type_::LABEL).color(p.text).w_full().wrap()))
+}
+
+/// Black on white whatever the theme, with the blank edge scanners need.
+fn qr(what: &str) -> El {
+    const DOT: f32 = 3.0;
+    let Ok(code) = qrcode::QrCode::with_error_correction_level(what, qrcode::EcLevel::L) else { return el() };
+    let n = code.width();
+    let dots = code.to_colors();
+    let mut grid = col().key("pair-qr").role("image").label("Pairing code to scan").px(DOT * 4.0).py(DOT * 4.0).radius(8.0).fill(Color::WHITE);
+    for line in dots.chunks(n) {
+        let mut cells = row().h(DOT);
+        for run in line.chunk_by(|a, b| a == b) {
+            let fill = if run[0] == qrcode::Color::Dark { Color::BLACK } else { Color::TRANSPARENT };
+            cells = cells.child(el().size(DOT * run.len() as f32, DOT).fill(fill));
+        }
+        grid = grid.child(cells);
     }
+    grid
 }
 
 fn copy(text: &str) {
@@ -530,57 +634,77 @@ fn devices(s: &Bar, p: &Palette) -> El {
     let mono = |t: &str| col().grow(1.0).min_w(0.0)
         .child(text(t.to_string()).font(type_::LABEL.family(Family::Mono)).color(p.text).w_full().truncate_middle());
 
-    // The one thing standing between the phone and this Mac, if any.
-    let recheck = || row().child(button("check-tailscale", "Check again", p).on_press(|s: &mut Bar| {
-        s.prefs.tailnet = Tailnet::Checking;
-        check_tailnet(s);
-    }));
+    // One step at a time: whatever still stands between the phone and this Mac.
+    let todo = |title: &str, why: &str| card()
+        .child(text(title.to_string()).font(type_::TITLE).color(p.text))
+        .child(hint(why, p));
+    let go = |key: &str, label: &str, args: &'static [&'static str]| row().child(button(key, label, p).on_press(move |_: &mut Bar| launch(args)));
+    let address = match &s.prefs.tailnet {
+        Tailnet::Ready { url } => Some(url.as_str()),
+        _ => None,
+    };
     page = match &s.prefs.tailnet {
-        Tailnet::Up { served: true, .. } => page,
+        Tailnet::Ready { .. } => page,
         Tailnet::Checking => page.child(hint("Checking Tailscale…", p)),
-        Tailnet::Missing => page.child(card()
-            .child(text("Tailscale isn't installed").font(type_::TITLE).color(p.text))
-            .child(hint("Install it on this Mac and on your phone, signed in to the same account.", p))
-            .child(recheck())),
-        Tailnet::SignedOut => page.child(card()
-            .child(text("Tailscale is off or signed out").font(type_::TITLE).color(p.text))
-            .child(hint("Open Tailscale on this Mac, sign in and connect.", p))
-            .child(recheck())),
-        Tailnet::Up { served: false, .. } => {
-            let cmd = format!("tailscale serve --bg http://{}", tower_core::DEFAULT_ADDR);
+        Tailnet::Missing => page.child(todo("Get Tailscale", "A free app that links your own devices privately. Install it on this Mac and on your phone, and sign in to the same account on both.")
+            .child(go("get-tailscale", "Get Tailscale", &["https://tailscale.com/download"]))),
+        Tailnet::Off => page.child(todo("Tailscale is off", "Your phone can't reach this Mac until it's on. Open it and connect.")
+            .child(go("open-tailscale", "Open Tailscale", &["-a", "Tailscale"]))),
+        Tailnet::SignedOut => page.child(todo("Sign in to Tailscale", "Use the same account here and on your phone.")
+            .child(go("open-tailscale", "Open Tailscale", &["-a", "Tailscale"]))),
+        Tailnet::Taken => page.child(todo("Tailscale is sharing something else", "Another app on this Mac already uses its Tailscale address. Stop sharing that first; `tailscale serve status` in Terminal shows what it is.")),
+        Tailnet::Public => {
+            let cmd = "tailscale funnel --https=443 off".to_string();
             page.child(card()
-                .child(text("Let phones reach this Mac").font(type_::TITLE).color(p.text))
-                .child(hint("Paste this into Terminal once. Only phones you pair can connect.", p))
-                .child(row().w_full().gap(10.0).center_y().child(mono(&cmd)).child(copy_button(s, "copy-serve", cmd, p)))
-                .child(recheck()))
+                .child(text("Winktower is open to the internet").font(type_::TITLE).color(p.red))
+                .child(hint("Tailscale Funnel is on, so anyone can reach it. They still need a paired phone's key, but turn this off now, in Terminal:", p))
+                .child(row().w_full().gap(10.0).center_y().child(mono(&cmd)).child(copy_button(s, "copy-funnel", "Copy", cmd, p))))
+        }
+        Tailnet::Unshared => {
+            let c = todo("Let your phone reach this Mac", "Only devices in your Tailscale network can connect, and only phones you pair can answer.");
+            page.child(match &s.prefs.sharing {
+                Sharing::Working => c.child(hint("Turning on…", p)),
+                Sharing::Allow(url) => {
+                    let url = url.clone();
+                    c.child(hint("Tailscale wants you to allow this once, in your browser. Then press Turn on again.", p))
+                        .child(row().gap(8.0)
+                            .child(button("allow-serve", "Allow in Tailscale", p).on_press(move |_: &mut Bar| launch(&[&url])))
+                            .child(button("share", "Turn on", p).on_press(share)))
+                }
+                other => {
+                    let c = if let Sharing::Failed(e) = other { c.child(text(e.clone()).font(type_::LABEL).color(p.red).w_full().wrap()) } else { c };
+                    c.child(row().child(button("share", "Turn on", p).on_press(share)))
+                }
+            })
         }
     };
 
-    if let Some(pairing) = s.store.devices.pairing() {
-        let url = match &s.prefs.tailnet {
-            Tailnet::Up { url, .. } => Some(url.as_str()),
-            _ => None,
-        };
-        let link = pair_link(&pairing.code, url);
-        let left = (pairing.expires_at - chrono::Utc::now()).num_minutes() + 1;
-        let (a, b) = pairing.code.split_at(3);
-        let mut c = card()
-            .child(text(format!("{a} {b}")).font(HERO.family(Family::Mono)).color(p.text))
-            .child(hint(format!("Type this code in the phone app. It works once, for {left} more min."), p));
-        if let Some(url) = url {
-            c = c.child(row().w_full().gap(10.0).center_y().child(mono(url)).child(copy_button(s, "copy-address", url.into(), p)))
+    if let Some(url) = address {
+        let pairing = s.store.devices.pairing();
+        if let Some(pairing) = &pairing {
+            let link = pair_link(&pairing.code, url);
+            let left = (pairing.expires_at - chrono::Utc::now()).num_minutes() + 1;
+            let (a, b) = pairing.code.split_at(3);
+            page = page.child(card()
+                .child(row().w_full().gap(18.0).center_y()
+                    .child(qr(&link))
+                    .child(col().grow(1.0).min_w(0.0).gap(8.0)
+                        .child(text("Scan with your phone's camera").font(type_::TITLE).color(p.text))
+                        .child(step(1, "On the phone, get Winktower and Tailscale, and turn Tailscale on.", p))
+                        .child(step(2, "Scan, open the link, and press Pair.", p))
+                        .child(hint(format!("Works once, for {left} more min."), p))))
+                .child(divider(p))
+                .child(hint("Or type these in the phone app:", p))
                 .child(row().w_full().gap(10.0).center_y()
-                    .child(col().grow(1.0).min_w(0.0).child(hint("Or send yourself a link that fills in both.", p)))
-                    .child(copy_button(s, "copy-link", link, p)));
+                    .child(text(format!("{a} {b}")).font(type_::TITLE.family(Family::Mono)).color(p.text))
+                    .child(mono(url))
+                    .child(copy_button(s, "copy-link", "Copy link", link, p).w(96.0))));
         }
-        page = page.child(c);
+        page = page.child(row().child(button("pair-device", if pairing.is_some() { "New code" } else { "Pair a phone" }, p).on_press(|s: &mut Bar| {
+            s.store.devices.start_pairing("");
+            check_tailnet(s);
+        })));
     }
-
-    let again = s.store.devices.pairing().is_some();
-    page = page.child(row().child(button("pair-device", if again { "New code" } else { "Pair a phone" }, p).on_press(|s: &mut Bar| {
-        s.store.devices.start_pairing("");
-        check_tailnet(s);
-    })));
 
     let mut list = col().w_full().gap(10.0);
     let paired = s.store.devices.list();

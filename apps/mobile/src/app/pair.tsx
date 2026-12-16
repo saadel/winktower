@@ -49,7 +49,7 @@ export default function Pair() {
   const input = [styles.input, { color: c.text }];
   return (
     <ScrollView contentContainerStyle={styles.screen} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentInsetAdjustmentBehavior="automatic">
-      <Scene mood="watching" title="Let’s find your Mac" detail="Open Winktower there, then Settings → Devices, and press “Pair a phone”." />
+      <Scene mood="watching" title="Let’s find your Mac" detail="In Winktower on your Mac, open Settings → Devices and press “Pair a phone”. Scan the code with this phone’s camera, or type it here." />
       <Group title="Code" footer="Works once, for 5 minutes.">
         <TextInput accessibilityLabel="Pairing code" style={[input, styles.mono, { fontSize: 28, lineHeight: 36, letterSpacing: 6, textAlign: 'center' }]} value={code} onChangeText={(t) => setCode(digits(t))} placeholder="000000" placeholderTextColor={c.border} keyboardType="number-pad" textContentType="oneTimeCode" autoComplete="one-time-code" />
       </Group>

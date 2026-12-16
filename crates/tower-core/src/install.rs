@@ -71,6 +71,18 @@ pub fn codex_hook_path() -> Option<std::path::PathBuf> {
     Some(home.join("hooks.json"))
 }
 
+/// Whether Codex has been told to trust our permission hook in `hooks_json`; it skips hooks
+/// until then. Codex keeps that next to it, in config.toml, under `"<file>:<event>:<group>:<hook>"`.
+pub fn codex_trusts(hooks_json: &Path, marker: &str) -> bool {
+    let groups = read_json(hooks_json).unwrap_or_default();
+    let ours = groups["hooks"]["PermissionRequest"].as_array().and_then(|g| g.iter().position(|g| is_ours(g, marker)));
+    let config = std::fs::read_to_string(hooks_json.with_file_name("config.toml")).unwrap_or_default();
+    ours.is_some_and(|i| {
+        let key = format!("hooks.state.\"{}:permission_request:{i}:0\"]", hooks_json.display());
+        config.split("\n[").any(|t| t.trim_start_matches('[').starts_with(&key) && t.contains("trusted_hash") && !t.contains("enabled = false"))
+    })
+}
+
 /// The curl pipe for agents that only run command hooks: our marker URL, a wait longer than
 /// our 590 s hand-back, and `fallback` printed when Winktower is down or errors.
 fn curl_hook(addr: &str, slug: &str, fallback: &str) -> String {
@@ -266,6 +278,22 @@ mod tests {
         assert!(is_installed(&agy, &marker(addr, "antigravity")));
         set_entry(&agy, "agent-tower", None).unwrap();
         assert_eq!(read_json(&agy).unwrap(), json!({ "mine": { "Stop": [] } }));
+
+        // Codex: ours is the second group here, and only ours counts.
+        let codex = dir.join("codex/hooks.json");
+        std::fs::create_dir_all(codex.parent().unwrap()).unwrap();
+        std::fs::write(&codex, r#"{"hooks":{"PermissionRequest":[{"hooks":[{"type":"command","command":"mine"}]}]}}"#).unwrap();
+        let m = marker(addr, "codex");
+        install(&codex, &codex_hooks(addr), &m).unwrap();
+        let trust = |i: u8, more: &str| {
+            let state = format!("model = \"x\"\n\n[hooks.state.\"{}:permission_request:{i}:0\"]\ntrusted_hash = \"sha256:1\"\n{more}\n[other]\n", codex.display());
+            std::fs::write(codex.with_file_name("config.toml"), state).unwrap();
+            codex_trusts(&codex, &m)
+        };
+        assert!(!codex_trusts(&codex, &m), "no config yet");
+        assert!(!trust(0, ""), "someone else's hook");
+        assert!(trust(1, ""));
+        assert!(!trust(1, "enabled = false"));
 
         let copilot: Value = serde_json::from_str(&copilot_hook_file(addr)).unwrap();
         assert!(copilot["hooks"]["PreToolUse"][0]["bash"].as_str().unwrap().contains(&marker(addr, "copilot")));
