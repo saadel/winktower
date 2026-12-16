@@ -1,17 +1,16 @@
 class Winktower < Formula
   desc "Answer your coding agents from the menu bar or your phone"
   homepage "https://github.com/saadel/winktower"
-  url "https://github.com/saadel/winktower.git",
-      tag:      "v0.1.0",
-      revision: "dc3aaa2489d8edb3eb22a5fd01ce24aca134e629"
+  # Built from the tag on GitHub: .github/workflows/release.yml
+  url "https://github.com/saadel/winktower/releases/download/v0.1.0/Winktower-arm64.tar.gz"
+  sha256 "0c3b32a24512468c6961c407b9b26e10a6a729af9fa39fa184ea1ff506dd6bdd"
   license "MIT"
 
-  depends_on "rust" => :build
+  depends_on arch: :arm64
   depends_on macos: :ventura
 
   def install
-    system "scripts/bundle-mac.sh"
-    prefix.install "apps/bar/target/release/Winktower.app"
+    prefix.install "Winktower.app"
     (bin/"winktower").write <<~SH
       #!/bin/sh
       exec open "#{opt_prefix}/Winktower.app"
