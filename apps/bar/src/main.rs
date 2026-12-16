@@ -12,8 +12,8 @@
 //! `agent-tower-bar --snap out.png --scene approvals`.
 
 mod bridge;
+mod glass;
 mod icons;
-mod metal;
 mod panel;
 mod prefs;
 mod settings;
@@ -61,7 +61,6 @@ pub struct Bar {
     pub scene_prefs: bool,
     /// Forces light or dark (headless scenes); otherwise the appearance setting decides.
     pub dark_override: Option<bool>,
-    pub look: metal::Look,
 }
 
 impl Bar {
@@ -257,7 +256,7 @@ fn main() {
         ..AppSpec::new("Winktower", (ui::PANEL_W, 220.0), || unreachable!(), ui::view)
     };
     let mut app = App::new(spec).windowless().accessory().configured_options(WindowOptions::launcher_panel())
-        .compositor(metal::Metal::default());
+        .compositor(glass::Edge::default());
     // Snapshots must work while the real app holds the hotkey.
     if !headless {
         app = app.global_shortcut("cmd+shift+y", |s, _| s.toggle_panel());
@@ -287,7 +286,6 @@ fn main() {
         focus: false,
         scene_prefs: false,
         dark_override: None,
-        look: metal::Look::from_env(),
     })
     .on_ready(move |_| {
         // Runs once the event loop is up (Rune's advice for tray, network and slow setup).

@@ -6,7 +6,7 @@ use rune::tok::{self, Family, type_};
 use rune::{Color, Cx, El, ScrollSpec, TextEdit, Transition, col, el, icon, row, spacer, text, text_input};
 use tower_core::{Agent, Approval, Choice, Decision, HistoryEntry, Outcome, Question, Session, SessionState, Snapshot, tailnet::Tailnet};
 
-use crate::{Bar, Tab, icons, metal::{self, Look}, prefs, settings};
+use crate::{Bar, Tab, glass, icons, prefs, settings};
 
 pub const PANEL_W: f32 = 340.0;
 
@@ -151,7 +151,7 @@ fn compact(s: &Bar, p: &Palette) -> El {
                 .on_press(|s: &mut Bar| { s.focus = false; s.refit(); })))
         .child(col().key("compact-body").w_full().grow(1.0).scroll(ScrollSpec::default()).px(PAD).pb(PAD)
             .child(approval_card(s, a, true, p)));
-    metal::surface(s.look, p, root)
+    glass::surface(p, root)
 }
 
 /// Sessions not already shown as an approval card.
@@ -239,7 +239,8 @@ pub fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
     if s.scene_prefs {
         return prefs::view(s, cx);
     }
-    let p = Palette::of(s, cx);
+    let mut p = Palette::of(s, cx);
+    p.card = p.card.alpha(0.8); // a hint of the glass behind
     cx.foreground(p.text);
     let snap = &s.snap;
     if s.focus && !snap.approvals.is_empty() {
@@ -259,7 +260,7 @@ pub fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
         Tab::History => {}
         _ => {}
     }
-    metal::surface(s.look, &p, root)
+    glass::surface(&p, root)
 }
 
 fn header(snap: &Snapshot, p: &Palette) -> El {
@@ -663,11 +664,6 @@ fn day_label(t: DateTime<Utc>) -> String {
 pub const SCENES: &[(&str, fn(&mut Bar))] = &[
     ("approvals", |s| { s.snap = demo(true); s.dark_override = Some(true); }),
     ("approvals-light", |s| { s.snap = demo(true); s.dark_override = Some(false); }),
-    ("rim", |s| { s.look = Look::Rim; s.snap = demo(true); s.dark_override = Some(true); }),
-    ("rim-light", |s| { s.look = Look::Rim; s.snap = demo(true); s.dark_override = Some(false); }),
-    ("glass", |s| { s.look = Look::Glass; s.snap = demo(true); s.dark_override = Some(true); }),
-    ("metal", |s| { s.look = Look::Metal; s.snap = demo(true); s.dark_override = Some(true); }),
-    ("metal-light", |s| { s.look = Look::Metal; s.snap = demo(true); s.dark_override = Some(false); }),
     ("sessions", |s| { s.snap = demo(false); s.dark_override = Some(true); }),
     ("expanded", |s| { s.snap = demo(true); s.expanded = Some(s.snap.approvals[0].id); s.dark_override = Some(true); }),
     ("empty", |s| { s.snap = Snapshot::default(); s.dark_override = Some(true); }),
