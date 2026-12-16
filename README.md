@@ -40,8 +40,8 @@ brew install saadel/winktower/winktower
 winktower
 ```
 
-Needs macOS 13 or later (tested on Apple silicon). Homebrew builds the app on your Mac, which takes
-several minutes. Without Homebrew: clone this, install [Rust](https://rustup.rs) and run
+Needs macOS 13 or later (tested on Apple silicon). Homebrew builds the app on your Mac: allow
+10 to 20 minutes and about 2.5 GB for build tools, which `brew autoremove` can clear afterwards. Without Homebrew: clone this, install [Rust](https://rustup.rs) and run
 `scripts/bundle-mac.sh`.
 
 Then **Connect** your agents in Settings → Agents. This adds hooks to each agent's settings and
