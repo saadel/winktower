@@ -229,11 +229,8 @@ const CODEX_APP: &str = "/Applications/ChatGPT.app";
 /// Agents shown before "Show more". Connected ones always show.
 const AGENTS_SHOWN: usize = 3;
 
-/// Adapters never tried with the real agent: listed, but they can't be connected yet.
-const NOT_YET: [Agent; 2] = [Agent::Cursor, Agent::Copilot];
-
-/// Every agent, the most common first.
-const CONNECTABLE: [Agent; 6] = [Agent::ClaudeCode, Agent::Codex, Agent::OpenCode, Agent::Antigravity, Agent::Cursor, Agent::Copilot];
+/// Agents offered in Settings, the most common first. Adapters never tried with the real agent stay off.
+const CONNECTABLE: [Agent; 4] = [Agent::ClaudeCode, Agent::Codex, Agent::OpenCode, Agent::Antigravity];
 
 /// The user-wide file Connect writes: settings we merge into, or a file that is wholly ours.
 fn config_path(agent: Agent) -> Option<PathBuf> {
@@ -309,8 +306,6 @@ pub fn scene(s: &mut Bar, page: Page, dark: bool) {
         AgentHook { agent: Agent::Codex, path: Some("~/.codex/hooks.json".into()), installed: false, untrusted: false, error: None },
         AgentHook { agent: Agent::OpenCode, path: Some("~/.config/opencode/plugins/agent-tower.js".into()), installed: true, untrusted: false, error: None },
         AgentHook { agent: Agent::Antigravity, path: Some("~/.gemini/config/hooks.json".into()), installed: false, untrusted: false, error: None },
-        AgentHook { agent: Agent::Cursor, path: Some("~/.cursor/hooks.json".into()), installed: false, untrusted: false, error: None },
-        AgentHook { agent: Agent::Copilot, path: Some("~/.copilot/hooks/agent-tower.json".into()), installed: false, untrusted: false, error: None },
     ];
 }
 
@@ -536,23 +531,19 @@ fn agents(s: &Bar, p: &Palette) -> El {
                 t => (format!("Connected · last heard from {t} ago"), p.green),
             },
             None if h.installed => ("Connected".into(), p.green),
-            _ if NOT_YET.contains(&agent) => ("Not yet".into(), p.dim),
             _ if agent == Agent::Antigravity => ("Asks here about every command and edit".into(), p.dim),
             _ => ("Not connected".into(), p.dim),
         };
-        let soon = !h.installed && NOT_YET.contains(&agent);
-        let action = if soon {
-            el()
-        } else if h.installed {
+        let action = if h.installed {
             button(&format!("{}-remove", agent.slug()), "Disconnect", p).fill(Color::TRANSPARENT).hover_fill(p.hover).on_press(move |s: &mut Bar| set_connected(s, agent, false))
         } else {
             button(&format!("{}-install", agent.slug()), "Connect", p).on_press(move |s: &mut Bar| set_connected(s, agent, true))
         };
         let mut card = col().w_full().px(14.0).py(12.0).gap(6.0).radius(10.0).fill(p.card).border(1.0, p.border)
             .child(row().w_full().gap(14.0).center_y()
-                .child(icon(icons::logo(agent), 24.0).color(if soon { p.dim.alpha(0.6) } else { p.text }))
+                .child(icon(icons::logo(agent), 24.0).color(p.text))
                 .child(col().grow(1.0).min_w(0.0).gap(2.0)
-                    .child(text(h.agent.label()).font(type_::TITLE).color(if soon { p.dim } else { p.text }))
+                    .child(text(h.agent.label()).font(type_::TITLE).color(p.text))
                     .child(text(status).font(type_::LABEL).color(color).w_full().truncate_middle()))
                 .child(action));
         // What to do next, until we've heard from it.
