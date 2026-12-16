@@ -31,7 +31,7 @@ one place. No account, server or analytics.
 | OpenCode 2, Antigravity | Yes | No |
 | Cursor, GitHub Copilot | Not yet | Not yet |
 
-[What was tested, with which versions](docs/supported-agents.md).
+[Per-agent notes and tested versions](docs/supported-agents.md).
 
 ## Install
 
