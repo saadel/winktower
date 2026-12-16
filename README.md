@@ -31,8 +31,6 @@ one place. No account, server or analytics.
 | OpenCode 2, Antigravity | Yes | No |
 | Cursor, GitHub Copilot | Not yet | Not yet |
 
-[Per-agent notes and tested versions](docs/supported-agents.md).
-
 ## Install
 
 Needs macOS 13+ (tested on Apple silicon), [Rust](https://rustup.rs) and
