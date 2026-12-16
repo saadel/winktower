@@ -119,6 +119,13 @@ impl Bar {
         self.refit();
     }
 
+    pub fn open_link(&self, url: &str) {
+        if let Some(me) = &self.me {
+            panel::close(me);
+        }
+        prefs::launch(&[url]);
+    }
+
     /// First press asks, second clears.
     pub fn clear_history(&mut self) {
         if self.confirm_clear {

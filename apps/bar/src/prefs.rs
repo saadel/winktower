@@ -220,7 +220,7 @@ fn heard(s: &Bar, agent: Agent) -> Option<chrono::DateTime<chrono::Utc>> {
 }
 
 /// Open a page or an app with macOS's `open`.
-fn launch(args: &[&str]) {
+pub fn launch(args: &[&str]) {
     let _ = std::process::Command::new("/usr/bin/open").args(args).spawn().map(|mut c| c.wait());
 }
 
@@ -490,10 +490,11 @@ fn requests(p: &Palette, k: &Kit) -> El {
 
     let available = rune_notify::available();
     let asks = cfg.on_request != OnRequest::MenuBarOnly;
+    let finishes = available || cfg.on_request == OnRequest::OpenPanel;
     let alerts = col().gap(6.0)
         .child(switch("Permission requests", asks && cfg.alerts.requests, asks, p, k, |_| settings::update(|c| c.alerts.requests = !c.alerts.requests)))
         .child(switch("Questions", asks && cfg.alerts.questions, asks, p, k, |_| settings::update(|c| c.alerts.questions = !c.alerts.questions)))
-        .child(switch("Agent finished", available && cfg.alerts.finished, available, p, k, |_| settings::update(|c| c.alerts.finished = !c.alerts.finished)))
+        .child(switch("Agent finished", finishes && cfg.alerts.finished, finishes, p, k, |_| settings::update(|c| c.alerts.finished = !c.alerts.finished)))
         .child(hint("Each phone has its own choices, in its app.", p));
     let mut sound = col().gap(6.0).child(
         switch("Play a sound", cfg.sound, available, p, k, |_| settings::update(|c| c.sound = !c.sound)),

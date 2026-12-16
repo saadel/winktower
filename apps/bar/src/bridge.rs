@@ -91,7 +91,11 @@ async fn run(store: Arc<Store>, me: AppHandle<Bar>) {
                     OnRequest::MenuBarOnly => {}
                 },
                 Ok(TowerEvent::Finished(s)) => {
-                    if settings::get().alerts.finished && !panel::is_open() && rune_notify::available() {
+                    let cfg = settings::get();
+                    if !cfg.alerts.finished || panel::is_open() {
+                    } else if cfg.on_request == OnRequest::OpenPanel {
+                        forward_me.update(|s, _| s.open_panel(Tab::Now, false));
+                    } else if rune_notify::available() {
                         // One per session: the next turn replaces it.
                         rune_notify::post(&rune_notify::Notification::new(format!("finished-{}", s.key), format!("{} · {} finished", s.project, s.agent.label()))
                             .body(s.last_message.map_or("Your turn.".into(), |m| m.chars().take(180).collect::<String>()))

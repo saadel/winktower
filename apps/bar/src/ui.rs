@@ -21,6 +21,8 @@ const META_H: f32 = 16.0;
 const LINE_H: f32 = 15.0;
 const BUTTON_H: f32 = 26.0;
 const SESSION_H: f32 = 38.0;
+/// Extra height for a session's closing message: two lines.
+const MESSAGE_H: f32 = 2.0 * LINE_H + 6.0;
 const HISTORY_H: f32 = 44.0;
 const FOOTER_H: f32 = 30.0;
 const MORE_H: f32 = 18.0;
@@ -55,9 +57,10 @@ pub fn panel_height(s: &Bar) -> f32 {
                     h += card_h(s, a) + GAP;
                 }
             }
-            let others = other_sessions(snap).len();
+            let sessions = other_sessions(snap);
+            let others = sessions.len();
             if others > 0 {
-                h += others as f32 * (SESSION_H + 2.0);
+                h += sessions.iter().map(|x| session_h(x) + 2.0).sum::<f32>();
                 if !snap.approvals.is_empty() {
                     h += SECTION_H;
                 }
@@ -494,6 +497,10 @@ fn request_text(s: &Bar, a: &Approval, first: bool, p: &Palette) -> El {
     out
 }
 
+fn session_h(s: &Session) -> f32 {
+    SESSION_H + if s.last_message.is_some() { MESSAGE_H } else { 0.0 }
+}
+
 fn session_row(s: &Session, p: &Palette) -> El {
     let (color, label) = match s.state {
         SessionState::Working => (p.blue, "Working"),
@@ -505,14 +512,23 @@ fn session_row(s: &Session, p: &Palette) -> El {
         Some(tool) => format!("{} · {label} · {tool}", s.agent.label()),
         None => format!("{} · {label}", s.agent.label()),
     };
-    row().key(format!("session-{}", s.key)).w_full().h(SESSION_H).px(8.0).gap(10.0).center_y().radius(8.0)
+    let mut words = col().grow(1.0).min_w(0.0).gap(1.0)
+        .child(text(s.project.clone()).font(type_::LABEL).color(p.text).truncate())
+        .child(text(detail).font(type_::LABEL).color(p.dim).truncate());
+    if let Some(m) = &s.last_message {
+        let m = m.split_whitespace().collect::<Vec<_>>().join(" ");
+        words = words.child(text(m).font(type_::LABEL).color(p.text).w_full().wrap().max_lines(2));
+    }
+    let row = row().key(format!("session-{}", s.key)).w_full().h(session_h(s)).px(8.0).gap(10.0).center_y().radius(8.0)
         .hover_fill(p.hover)
         .label(s.cwd.clone().unwrap_or_default())
         .child(icon(icons::logo(s.agent), 18.0).color(color))
-        .child(col().grow(1.0).gap(1.0)
-            .child(text(s.project.clone()).font(type_::LABEL).color(p.text).truncate())
-            .child(text(detail).font(type_::LABEL).color(p.dim).truncate()))
-        .child(text(ago(s.updated_at)).font(type_::LABEL).color(p.dim))
+        .child(words)
+        .child(text(ago(s.updated_at)).font(type_::LABEL).color(p.dim).shrink_by(0.0));
+    let Some(url) = claude_link(&s.key) else { return row };
+    row.role("button").focusable(true).help("Open in Claude desktop")
+        .label(format!("Open in Claude desktop. {} {label}. {}", s.project, s.last_message.as_deref().unwrap_or_default()))
+        .on_press(move |s: &mut Bar| s.open_link(&url))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -561,7 +577,7 @@ fn history_row(h: &HistoryEntry, p: &Palette) -> El {
     let (glyph, color) = outcome_style(h.outcome, p);
     let from = h.answered_by.as_ref().map(|d| format!(" from {}", d.name)).unwrap_or_default();
     let detail = format!("{}{from} · {} · {}", h.outcome.label(), a.project, a.tool_label());
-    row().key(format!("history-{}", a.id)).w_full().h(HISTORY_H).px(8.0).gap(10.0).center_y().radius(8.0)
+    let row = row().key(format!("history-{}", a.id)).w_full().h(HISTORY_H).px(8.0).gap(10.0).center_y().radius(8.0)
         .hover_fill(p.hover)
         .label(format!("{}: {} in {}", h.outcome.label(), a.summary, a.project))
         .child(el().size(22.0, 22.0).radius(11.0).fill(color.alpha(0.16)).center()
@@ -569,7 +585,17 @@ fn history_row(h: &HistoryEntry, p: &Palette) -> El {
         .child(col().grow(1.0).min_w(0.0).gap(2.0)
             .child(text(a.summary.clone()).font(type_::MONO_CAPTION.family(Family::Mono)).color(p.text).truncate())
             .child(text(detail).font(type_::LABEL).color(p.dim).truncate()))
-        .child(text(h.closed_at.with_timezone(&Local).format("%H:%M").to_string()).font(type_::LABEL).color(p.dim).shrink_by(0.0))
+        .child(text(h.closed_at.with_timezone(&Local).format("%H:%M").to_string()).font(type_::LABEL).color(p.dim).shrink_by(0.0));
+    let Some(url) = claude_link(&a.session_key) else { return row };
+    row.role("button").focusable(true).help("Open in Claude desktop")
+        .label(format!("Open in Claude desktop. {}: {} in {}", h.outcome.label(), a.summary, a.project))
+        .on_press(move |s: &mut Bar| s.open_link(&url))
+}
+
+/// Claude desktop's link to a session's thread. Other agents have none yet.
+fn claude_link(session_key: &str) -> Option<String> {
+    let id = session_key.strip_prefix("claude:")?.parse::<uuid::Uuid>().ok()?;
+    Some(format!("claude://resume?session={id}"))
 }
 
 fn history_footer(s: &Bar, p: &Palette) -> El {
@@ -717,6 +743,7 @@ pub fn demo(with_approvals: bool) -> Snapshot {
     if let Some(h) = std::sync::Arc::make_mut(&mut snap.history).first_mut() {
         h.answered_by = Some(tower_core::DeviceRef { id: uuid::Uuid::new_v4(), name: "iPhone".into() });
     }
+    snap.sessions[1].last_message = Some("Added the index and ran the tests, all passing.\n\nWant me to open a pull request for it?".into());
     if with_approvals {
         snap.sessions.insert(0, session("d", Agent::ClaudeCode, "saas-web", SessionState::NeedsApproval, Some("Bash"), 12));
         snap.sessions.insert(1, session("e", Agent::Codex, "api", SessionState::NeedsApproval, Some("apply_patch"), 45));

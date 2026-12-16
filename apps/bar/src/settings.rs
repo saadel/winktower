@@ -9,7 +9,7 @@ use std::sync::RwLock;
 use serde::{Deserialize, Serialize};
 use tower_core::{HistoryEntry, devices::Notify};
 
-/// What happens when a new permission request arrives.
+/// What happens when a new permission request arrives. `OpenPanel` also covers a finished agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OnRequest {
@@ -35,7 +35,7 @@ impl OnRequest {
 
     pub fn help(self) -> &'static str {
         match self {
-            OnRequest::OpenPanel => "The panel drops open and takes focus: ⌘Y or ⌘N right away.",
+            OnRequest::OpenPanel => "The panel drops open and takes focus, also when an agent finishes.",
             OnRequest::Notify => "A notification with Allow and Deny buttons.",
             OnRequest::MenuBarOnly => "Just the count next to the menu-bar icon.",
         }
