@@ -1,0 +1,35 @@
+# Builds the Mac app from a tag and attaches it to that tag's release, for Homebrew.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        required: true
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+  FILE: Winktower-arm64.tar.gz
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+      - run: scripts/bundle-mac.sh
+      - run: |
+          test "$(uname -m)" = arm64
+          cp LICENSE apps/bar/target/release/
+          tar -czf "$FILE" -C apps/bar/target/release Winktower.app LICENSE
+          shasum -a 256 "$FILE"
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: ${{ env.FILE }}
+      - run: gh release create "$TAG" "$FILE" --verify-tag --title "Winktower $TAG" --notes "Mac app for Apple silicon. Install it with Homebrew, see the README."
+        env:
+          GH_TOKEN: ${{ github.token }}
