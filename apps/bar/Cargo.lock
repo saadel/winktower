@@ -118,6 +118,7 @@ dependencies = [
  "chrono",
  "qrcode",
  "rune",
+ "rune-fx",
  "rune-kit",
  "rune-notify",
  "serde",
@@ -3042,6 +3043,17 @@ dependencies = [
  "serde_json",
  "unicode-segmentation",
  "zeroize",
+]
+
+[[package]]
+name = "rune-fx"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=f22ab04cad8ea08f2fd7641c376a8e48e7aa1989#f22ab04cad8ea08f2fd7641c376a8e48e7aa1989"
+dependencies = [
+ "bytemuck",
+ "rune-motion",
+ "rune-staging",
+ "wgpu",
 ]
 
 [[package]]

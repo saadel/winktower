@@ -6,7 +6,7 @@ use rune::tok::{self, Family, type_};
 use rune::{Color, Cx, El, ScrollSpec, TextEdit, Transition, col, el, icon, row, spacer, text, text_input};
 use tower_core::{Agent, Approval, Choice, Decision, HistoryEntry, Outcome, Question, Session, SessionState, Snapshot, tailnet::Tailnet};
 
-use crate::{Bar, Tab, icons, prefs, settings};
+use crate::{Bar, Tab, icons, metal::{self, Look}, prefs, settings};
 
 pub const PANEL_W: f32 = 340.0;
 
@@ -140,7 +140,7 @@ fn compact(s: &Bar, p: &Palette) -> El {
     let a = &snap.approvals[0];
     let more = snap.approvals.len() - 1;
     let title = if more > 0 { format!("{} needs you · {more} more", a.project) } else { format!("{} needs you", a.project) };
-    col().key("root").w_full().h_full().fill(p.bg).radius(12.0).border(1.0, p.border)
+    let root = col().key("root").w_full().h_full()
         .child(row().key("compact-header").w_full().h(COMPACT_HEADER_H).pl(12.0).pr(6.0).gap(8.0).center_y()
             .child(icon(&icons::TOWER_AWAKE, 16.0).color(p.amber))
             .child(text(title).font(type_::LABEL).color(p.text).truncate())
@@ -150,7 +150,8 @@ fn compact(s: &Bar, p: &Palette) -> El {
                 .child(text("Show all").font(type_::LABEL).color(p.dim))
                 .on_press(|s: &mut Bar| { s.focus = false; s.refit(); })))
         .child(col().key("compact-body").w_full().grow(1.0).scroll(ScrollSpec::default()).px(PAD).pb(PAD)
-            .child(approval_card(s, a, true, p)))
+            .child(approval_card(s, a, true, p)));
+    metal::surface(s.look, p, root)
 }
 
 /// Sessions not already shown as an approval card.
@@ -249,7 +250,7 @@ pub fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
         Tab::History => history_body(snap, &p),
         _ => now_body(s, &p),
     };
-    let mut root = col().key("root").w_full().h_full().fill(p.bg).radius(12.0).border(1.0, p.border)
+    let mut root = col().key("root").w_full().h_full()
         .child(header(snap, &p))
         .child(tabs(s, &p))
         .child(body);
@@ -258,7 +259,7 @@ pub fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
         Tab::History => {}
         _ => {}
     }
-    root
+    metal::surface(s.look, &p, root)
 }
 
 fn header(snap: &Snapshot, p: &Palette) -> El {
@@ -662,6 +663,11 @@ fn day_label(t: DateTime<Utc>) -> String {
 pub const SCENES: &[(&str, fn(&mut Bar))] = &[
     ("approvals", |s| { s.snap = demo(true); s.dark_override = Some(true); }),
     ("approvals-light", |s| { s.snap = demo(true); s.dark_override = Some(false); }),
+    ("rim", |s| { s.look = Look::Rim; s.snap = demo(true); s.dark_override = Some(true); }),
+    ("rim-light", |s| { s.look = Look::Rim; s.snap = demo(true); s.dark_override = Some(false); }),
+    ("glass", |s| { s.look = Look::Glass; s.snap = demo(true); s.dark_override = Some(true); }),
+    ("metal", |s| { s.look = Look::Metal; s.snap = demo(true); s.dark_override = Some(true); }),
+    ("metal-light", |s| { s.look = Look::Metal; s.snap = demo(true); s.dark_override = Some(false); }),
     ("sessions", |s| { s.snap = demo(false); s.dark_override = Some(true); }),
     ("expanded", |s| { s.snap = demo(true); s.expanded = Some(s.snap.approvals[0].id); s.dark_override = Some(true); }),
     ("empty", |s| { s.snap = Snapshot::default(); s.dark_override = Some(true); }),
