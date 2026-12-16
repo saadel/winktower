@@ -34,19 +34,19 @@ More agents are on the way.
 
 ## Install
 
-Needs macOS 13+ (tested on Apple silicon), [Rust](https://rustup.rs) and
-`xcode-select --install`. There is no download yet.
-
 ```bash
-git clone https://github.com/saadel/winktower.git
-cd winktower
-./scripts/bundle-mac.sh
-open apps/bar/target/release/Winktower.app
+brew tap saadel/winktower https://github.com/saadel/winktower
+brew install saadel/winktower/winktower
+winktower
 ```
 
+Needs macOS 13 or later (tested on Apple silicon). Homebrew builds the app on your Mac, which takes
+several minutes. Without Homebrew: clone this, install [Rust](https://rustup.rs) and run
+`scripts/bundle-mac.sh`.
+
 Then **Connect** your agents in Settings → Agents. This adds hooks to each agent's settings and
-saves a `.bak` copy; **Disconnect** removes them. To uninstall, disconnect, delete the app and
-delete `~/Library/Application Support/Agent Tower`.
+saves a `.bak` copy; **Disconnect** removes them. To uninstall, disconnect, run
+`brew uninstall winktower` and delete `~/Library/Application Support/Agent Tower`.
 
 Phone app (iPhone; Android is untested): [build it yourself](apps/mobile/README.md).
 
