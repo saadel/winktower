@@ -29,10 +29,6 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
-# Notifications need a signature: yours for a release (SIGN_AS, see release-mac.sh), else ad-hoc.
-if [ -n "${SIGN_AS:-}" ]; then
-  codesign --force --options runtime --timestamp --sign "$SIGN_AS" "$APP"
-else
-  codesign --force --sign - "$APP"
-fi
+# Notifications need a signature. This one is ad-hoc; release-mac.sh replaces it.
+codesign --force --sign - "$APP"
 echo "built: $(pwd)/$APP"

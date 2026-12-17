@@ -1,12 +1,13 @@
 # Builds the Mac app from a tag and attaches it to that tag's release, for Homebrew.
 #
-# Signing/notarization is optional and secret-gated: with no APPLE_CERTIFICATE
-# secret the build stays ad-hoc, exactly as before. To enable notarized releases add:
-#   APPLE_CERTIFICATE              base64-encoded Developer ID Application .p12
-#   APPLE_CERTIFICATE_PASSWORD     password for that .p12
-#   APPLE_ID                       Apple ID email for notarytool
-#   APPLE_APP_SPECIFIC_PASSWORD    app-specific password for that Apple ID
-#   APPLE_TEAM_ID                  10-char Apple Developer team id
+# Building and releasing are separate jobs: the build runs third-party code, so it gets no secrets
+# and a read-only token. Without these secrets the app stays ad-hoc signed; with them it is signed
+# and notarized:
+#   APPLE_CERTIFICATE            base64 of a Developer ID Application .p12
+#   APPLE_CERTIFICATE_PASSWORD   its password
+#   APPLE_API_KEY                App Store Connect API key (the .p8 file's text)
+#   APPLE_API_KEY_ID             its key id
+#   APPLE_API_ISSUER             its issuer id
 name: Release
 on:
   push:
@@ -16,57 +17,74 @@ on:
       tag:
         required: true
 permissions:
-  contents: write
-  id-token: write
-  attestations: write
+  contents: read
 env:
   TAG: ${{ inputs.tag || github.ref_name }}
   FILE: Winktower-arm64.tar.gz
-  APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-  APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-  APPLE_ID: ${{ secrets.APPLE_ID }}
-  APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-  APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
 jobs:
-  mac:
+  build:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: refs/tags/${{ inputs.tag || github.ref_name }}
-      - name: Import signing certificate
-        if: env.APPLE_CERTIFICATE != ''
-        run: |
-          CERT_FILE="$RUNNER_TEMP/cert.p12"
-          printf '%s' "$APPLE_CERTIFICATE" | openssl base64 -d -A -out "$CERT_FILE"
-          KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
-          KEYCHAIN_PASSWORD=$(uuidgen | tr -d '-')
-          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security import "$CERT_FILE" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security list-keychain -d user -s "$KEYCHAIN_PATH"
-          security default-keychain -d user "$KEYCHAIN_PATH"
-          SIGN_AS=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | awk -F'"' '/Developer ID Application/{print $2; exit}')
-          test -n "$SIGN_AS"
-          echo "SIGN_AS=$SIGN_AS" >> "$GITHUB_ENV"
-          xcrun notarytool store-credentials winktower --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD"
-      - name: Build, sign and notarize (ad-hoc fallback without a certificate)
-        run: |
-          if [ -n "$APPLE_CERTIFICATE" ]; then
-            scripts/release-mac.sh
-          else
-            scripts/bundle-mac.sh
-          fi
-      - name: Delete signing certificate
-        if: always() && env.APPLE_CERTIFICATE != ''
-        run: |
-          security delete-keychain "$RUNNER_TEMP/app-signing.keychain-db" || true
-          rm -f "$RUNNER_TEMP/cert.p12"
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - run: scripts/bundle-mac.sh
       - run: |
           test "$(uname -m)" = arm64
+          tar -czf app.tar.gz -C apps/bar/target/release Winktower.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app
+          path: app.tar.gz
+          retention-days: 1
+  release:
+    needs: build
+    runs-on: macos-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      SIGNED: ${{ secrets.APPLE_CERTIFICATE != '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: app
+      - run: |
+          mkdir -p apps/bar/target/release
+          tar -xzf app.tar.gz -C apps/bar/target/release
           cp LICENSE apps/bar/target/release/
+      - name: Sign and notarize
+        if: env.SIGNED == 'true'
+        env:
+          CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          API_KEY: ${{ secrets.APPLE_API_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          export NOTARY_KEY="$RUNNER_TEMP/key.p8"
+          trap 'security delete-keychain "$KEYCHAIN" || true; rm -f "$RUNNER_TEMP/cert.p12" "$NOTARY_KEY"' EXIT
+          PASSWORD=$(uuidgen)
+          printf '%s' "$CERTIFICATE" | base64 -d > "$RUNNER_TEMP/cert.p12"
+          printf '%s\n' "$API_KEY" > "$NOTARY_KEY"
+          security create-keychain -p "$PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/cert.p12" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$PASSWORD" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
+          SIGN_AS=$(security find-identity -v -p codesigning "$KEYCHAIN" | awk '/Developer ID Application/{print $2; exit}')
+          export SIGN_AS
+          scripts/release-mac.sh
+      - run: |
+          codesign --verify --deep --strict apps/bar/target/release/Winktower.app
           tar -czf "$FILE" -C apps/bar/target/release Winktower.app LICENSE
           shasum -a 256 "$FILE"
       - uses: actions/attest-build-provenance@v2
@@ -75,3 +93,4 @@ jobs:
       - run: gh release create "$TAG" "$FILE" --verify-tag --title "Winktower $TAG" --notes "Mac app for Apple silicon. Install it with Homebrew, see the README."
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

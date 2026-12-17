@@ -1,26 +1,18 @@
 version: 2
 updates:
+  # The two workspaces share tower-core but have a lock file each, so they must change together.
   - package-ecosystem: cargo
-    directory: /
-    schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
-  - package-ecosystem: cargo
-    directory: /apps/bar
-    schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
-  - package-ecosystem: npm
-    directory: /apps/mobile
-    schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
+    directories: ["/", "/apps/bar"]
+    schedule: { interval: monthly }
+    groups:
+      cargo: { patterns: ["*"] }
   - package-ecosystem: github-actions
     directory: /
-    schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
+    schedule: { interval: monthly }
+    groups:
+      actions: { patterns: ["*"] }
+  # Expo picks matching versions: update with `npx expo install --fix`. 0 = security fixes only.
+  - package-ecosystem: npm
+    directory: /apps/mobile
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 0

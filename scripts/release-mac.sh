@@ -1,18 +1,13 @@
 #!/usr/bin/env bash
-# Signed, notarized download: Winktower-<arch>.zip in apps/bar/target/release.
-# Needs a "Developer ID Application" certificate, and once:
-#   xcrun notarytool store-credentials winktower
-# Then: SIGN_AS="Developer ID Application: <name> (<team>)" scripts/release-mac.sh
+# Sign, notarize and staple the app that scripts/bundle-mac.sh built. Builds nothing, so CI can
+# keep the certificate away from build code. Needs a "Developer ID Application" certificate in
+# SIGN_AS and an App Store Connect API key: NOTARY_KEY (.p8 path), NOTARY_KEY_ID, NOTARY_ISSUER.
 set -euo pipefail
-: "${SIGN_AS:?set SIGN_AS to your Developer ID Application certificate}"
-cd "$(dirname "$0")/.."
-scripts/bundle-mac.sh
-cd apps/bar/target/release
-ZIP="Winktower-$(uname -m).zip"
-pack() { rm -f "$ZIP"; ditto -c -k --keepParent Winktower.app "$ZIP"; }
-pack
-xcrun notarytool submit "$ZIP" --keychain-profile winktower --wait
+: "${SIGN_AS:?}" "${NOTARY_KEY:?}" "${NOTARY_KEY_ID:?}" "${NOTARY_ISSUER:?}"
+cd "$(dirname "$0")/../apps/bar/target/release"
+codesign --force --options runtime --timestamp --sign "$SIGN_AS" Winktower.app
+ditto -c -k --keepParent Winktower.app notarize.zip
+xcrun notarytool submit notarize.zip --key "$NOTARY_KEY" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" --wait
+rm notarize.zip
 xcrun stapler staple Winktower.app
-pack
 spctl --assess --type execute --verbose Winktower.app
-shasum -a 256 "$ZIP"
