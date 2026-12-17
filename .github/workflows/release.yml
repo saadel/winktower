@@ -69,7 +69,7 @@ jobs:
           cp LICENSE apps/bar/target/release/
           tar -czf "$FILE" -C apps/bar/target/release Winktower.app LICENSE
           shasum -a 256 "$FILE"
-      - uses: actions/attest-build-provenance@v2
+      - uses: actions/attest-build-provenance@v4
         with:
           subject-path: ${{ env.FILE }}
       - run: gh release create "$TAG" "$FILE" --verify-tag --title "Winktower $TAG" --notes "Mac app for Apple silicon. Install it with Homebrew, see the README."
