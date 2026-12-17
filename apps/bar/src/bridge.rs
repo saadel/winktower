@@ -21,6 +21,9 @@ pub fn start(store: Arc<Store>, me: AppHandle<Bar>) {
     let first = !settings::data_dir().join(tower_core::devices::LOCAL_TOKEN_FILE).exists();
     store.devices.load(&settings::data_dir());
     me.update(move |s, _| {
+        if let Err(e) = tower_core::install::update_opencode_plugin() {
+            eprintln!("OpenCode plugin not updated: {e:#}");
+        }
         prefs::refresh_agents(s);
         prefs::check_tailnet(s);
         if first {
