@@ -25,7 +25,7 @@ jobs:
   build:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ env.TAG }}
           persist-credentials: false
@@ -33,7 +33,7 @@ jobs:
       - run: |
           test "$(uname -m)" = arm64
           tar -czf app.tar.gz -C apps/bar/target/release Winktower.app
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: app
           path: app.tar.gz
@@ -48,11 +48,11 @@ jobs:
     env:
       SIGNED: ${{ secrets.APPLE_CERTIFICATE != '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ env.TAG }}
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: app
       - run: |
@@ -87,7 +87,7 @@ jobs:
           codesign --verify --deep --strict apps/bar/target/release/Winktower.app
           tar -czf "$FILE" -C apps/bar/target/release Winktower.app LICENSE
           shasum -a 256 "$FILE"
-      - uses: actions/attest-build-provenance@v2
+      - uses: actions/attest-build-provenance@v4
         with:
           subject-path: ${{ env.FILE }}
       - run: gh release create "$TAG" "$FILE" --verify-tag --title "Winktower $TAG" --notes "Mac app for Apple silicon. Install it with Homebrew, see the README."
