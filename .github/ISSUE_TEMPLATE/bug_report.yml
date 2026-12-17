@@ -11,8 +11,7 @@ body:
         - Codex
         - OpenCode
         - Antigravity
-        - Cursor / Copilot
-        - None / not sure
+        - Other / not sure
     validations:
       required: true
   - type: input
@@ -42,4 +41,7 @@ body:
     id: debug
     attributes:
       label: Last raw hook payload (optional)
-      description: "Helpful when an agent's hook format changed. Run: curl -s http://127.0.0.1:47821/api/debug/last-request — right after the failure. Remove anything sensitive first; it can contain commands and file paths."
+      description: |
+        Helpful when an agent's hook format changed. Right after the failure, run:
+        `curl -s -H "Authorization: Bearer $(cat ~/Library/Application\ Support/Agent\ Tower/api-token)" http://127.0.0.1:47821/api/debug/last-request`
+        It can contain commands and file paths, so remove anything private first.
