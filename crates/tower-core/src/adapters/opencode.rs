@@ -1,6 +1,7 @@
 //! OpenCode 2.x: a plugin (`assets/opencode-plugin.js`, in OpenCode's plugin folder) posts its
 //! `ctx.permission.hook("evaluate")` calls here when a request would prompt the user.
-//! Plugin API: `@opencode/plugin` v2 (`Context.permission.hook`).
+//! It also reports turns as `session.started`, `.finished` and `.ended`.
+//! Plugin API: `@opencode/plugin` v2 (`Context.permission.hook`, `Context.event`).
 
 use serde_json::{Value, json};
 
@@ -15,8 +16,16 @@ impl Adapter for OpenCode {
     }
 
     fn parse(&self, raw: &Value) -> Option<HookEvent> {
-        if raw.get("hook_event_name")?.as_str()? != "permission.evaluate" {
-            return None;
+        let str_of = |k: &str| raw.get(k).and_then(Value::as_str).map(str::to_owned);
+        let turn = match raw.get("hook_event_name")?.as_str()? {
+            "permission.evaluate" => None,
+            "session.started" => Some(HookKind::Prompt),
+            "session.finished" => Some(HookKind::Stop { message: str_of("message") }),
+            "session.ended" => Some(HookKind::SessionEnd),
+            _ => return None,
+        };
+        if let Some(kind) = turn {
+            return Some(HookEvent { agent: Agent::OpenCode, session_id: str_of("sessionID")?, cwd: str_of("cwd"), kind });
         }
         let p = raw.get("permission")?;
         let tool = p.get("action").and_then(Value::as_str).unwrap_or("permission").to_owned();
@@ -25,7 +34,7 @@ impl Adapter for OpenCode {
         Some(HookEvent {
             agent: Agent::OpenCode,
             session_id: p.get("sessionID")?.as_str()?.to_owned(),
-            cwd: raw.get("cwd").and_then(Value::as_str).map(str::to_owned),
+            cwd: str_of("cwd"),
             kind: HookKind::PermissionRequest {
                 tool,
                 input: p.get("metadata").cloned().unwrap_or(Value::Null),
@@ -65,5 +74,14 @@ mod tests {
             json!({ "decision": { "behavior": "deny", "message": "use pnpm" } })
         );
         assert_eq!(OpenCode.render_decision(&Decision::Ask), json!({}));
+    }
+
+    #[test]
+    fn parses_turns() {
+        let kind = |name: &str| OpenCode.parse(&json!({ "hook_event_name": name, "cwd": "/tmp/web", "sessionID": "ses_1", "message": "Done." })).map(|ev| ev.kind);
+        assert!(matches!(kind("session.started"), Some(HookKind::Prompt)));
+        assert!(matches!(kind("session.finished"), Some(HookKind::Stop { message: Some(m) }) if m == "Done."));
+        assert!(matches!(kind("session.ended"), Some(HookKind::SessionEnd)));
+        assert!(kind("session.other").is_none());
     }
 }

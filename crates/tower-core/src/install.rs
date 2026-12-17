@@ -192,6 +192,14 @@ pub fn opencode_plugin_path() -> Option<std::path::PathBuf> {
     Some(config.join("opencode/plugins/agent-tower.js"))
 }
 
+/// Bring an installed OpenCode plugin up to this version. Does nothing if it isn't connected.
+pub fn update_opencode_plugin() -> anyhow::Result<()> {
+    match opencode_plugin_path() {
+        Some(p) if std::fs::read_to_string(&p).is_ok_and(|old| old != OPENCODE_PLUGIN) => set_file(&p, OPENCODE_PLUGIN, true),
+        _ => Ok(()),
+    }
+}
+
 /// Install (or remove) a file that is wholly ours: the OpenCode plugin, Copilot's hook file.
 pub fn set_file(path: &Path, contents: &str, on: bool) -> anyhow::Result<()> {
     if on {
