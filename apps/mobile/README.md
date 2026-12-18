@@ -19,11 +19,17 @@ it `https://<mac>.<tailnet>.ts.net` for your tailnet only. Undo it with `tailsca
 **Never** use `tailscale funnel` (public internet) or `tailscale serve --tcp` /
 `--tls-terminated-tcp` (raw forwarding makes remote requests look local and skips authentication).
 
-Headless (`towerd`), from the same machine:
+A server or other headless machine runs `towerd` instead of the app. With `towerd serve` running
+and the same `tailscale serve` line done there, `towerd pair` prints a code and a QR code to scan.
+
+One phone can pair with several computers, say your Mac and a VPS. It shows every one's requests
+and sessions together, each labelled with its computer's name. Settings unpairs them one by one.
+
+To list or revoke devices on a headless machine (the token lives in `~/.local/share/agent-tower` on
+Linux):
 
 ```bash
 AUTH="Authorization: Bearer $(cat ~/Library/Application\ Support/Agent\ Tower/api-token)"
-curl -s -X POST -H "$AUTH" -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:47821/api/pair/request
 curl -s -H "$AUTH" http://127.0.0.1:47821/api/devices
 curl -s -X DELETE -H "$AUTH" http://127.0.0.1:47821/api/devices/<id>   # revoke
 ```

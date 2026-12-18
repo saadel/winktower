@@ -16,7 +16,7 @@ Notifications.setNotificationHandler({
 
 /** Ask for permission and tell the tower where to push. Returns what happened, for Settings. */
 export async function registerPush(): Promise<string> {
-  if (isSample()) return 'Starts once you pair with your Mac.';
+  if (isSample()) return 'Starts once you pair with a computer.';
   try {
     if (Platform.OS === 'android') {
       // Matches `channelId` in push.rs. Commands stay off the lock screen.
@@ -31,8 +31,8 @@ export async function registerPush(): Promise<string> {
     if (!permission.granted) return 'Off. Allow notifications for Winktower in the Settings app.';
     const projectId = Constants.expoConfig?.extra?.eas?.projectId ?? Constants.easConfig?.projectId;
     if (!projectId) return 'Off: this build has no EAS project id (run `eas init`, then rebuild).';
-    await setPushToken((await Notifications.getExpoPushTokenAsync({ projectId })).data);
-    return 'On';
+    const missed = await setPushToken((await Notifications.getExpoPushTokenAsync({ projectId })).data);
+    return missed.length ? `On, except for ${missed.join(', ')}: it couldn’t be reached. Tried again when the app opens.` : 'On';
   } catch (e) {
     return `Off: ${(e as Error).message}`;
   }

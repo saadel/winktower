@@ -1,7 +1,11 @@
 //! `towerd` — run Winktower without the tray (servers, SSH boxes, debugging),
 //! and install/remove the hooks that point agents at it.
 
+use std::io::Write;
 use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+use anyhow::Context;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand, ValueEnum};
@@ -24,6 +28,12 @@ enum Cmd {
         /// Seconds a permission request waits before falling back to the agent's own prompt.
         #[arg(long, default_value_t = 590)]
         approval_timeout: u64,
+    },
+    /// Pair a phone with the running daemon: prints a code and a QR code to scan.
+    Pair {
+        /// What the phone is called in `/api/devices`.
+        #[arg(long, default_value = "")]
+        name: String,
     },
     /// Print, install or remove the hook config for an agent.
     Hooks {
@@ -58,6 +68,7 @@ async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     match cli.cmd.unwrap_or(Cmd::Serve { approval_timeout: 590 }) {
         Cmd::Serve { approval_timeout } => serve(&cli.addr, approval_timeout).await,
+        Cmd::Pair { name } => pair(&cli.addr, &name),
         Cmd::Hooks { agent: AgentArg::Opencode, install: inst, uninstall } => {
             let resolve = |p: std::path::PathBuf| {
                 if p.as_os_str() == "default" { install::opencode_plugin_path().unwrap_or(p) } else { p }
@@ -125,4 +136,37 @@ async fn serve(addr: &str, approval_timeout: u64) -> anyhow::Result<()> {
         r = server::serve(store, cfg) => r,
         _ = tokio::signal::ctrl_c() => Ok(()),
     }
+}
+
+/// Asks the running daemon for a code. The token goes to curl on stdin, never in its arguments.
+fn pair(addr: &str, name: &str) -> anyhow::Result<()> {
+    let token = std::fs::read_to_string(tower_core::data_dir().join(tower_core::devices::LOCAL_TOKEN_FILE))
+        .context("no API token yet: run `towerd serve` first")?;
+    let body = serde_json::json!({ "name": name }).to_string();
+    let mut curl = Command::new("curl")
+        .args(["-sSf", "-X", "POST", "-H", "Content-Type: application/json", "-H", "@-", "-d", &body])
+        .arg(format!("http://{addr}/api/pair/request"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .context("running curl")?;
+    writeln!(curl.stdin.take().context("curl stdin")?, "Authorization: Bearer {}", token.trim())?;
+    let out = curl.wait_with_output()?;
+    anyhow::ensure!(out.status.success(), "the daemon didn't answer at {addr}: is `towerd serve` running?");
+    let reply: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+    let code = reply["pairing_code"].as_str().context("no pairing code in the reply")?;
+
+    use tower_core::tailnet::{self, Tailnet};
+    let url = match tailnet::check() {
+        Tailnet::Ready { url } => url,
+        Tailnet::Unshared => anyhow::bail!("let your tailnet reach Winktower first:\n  sudo tailscale serve --bg http://{}", tower_core::DEFAULT_ADDR),
+        Tailnet::Public => anyhow::bail!("Tailscale Funnel puts Winktower on the internet: turn it off (`tailscale funnel reset`)"),
+        Tailnet::Taken => anyhow::bail!("`tailscale serve` already shows something else at this computer's address"),
+        other => anyhow::bail!("phones reach this computer through Tailscale, which is {other:?}"),
+    };
+    let link = format!("winktower://pair?code={code}&url={}", url.replace(':', "%3A").replace('/', "%2F"));
+    let qr = qrcode::QrCode::with_error_correction_level(&link, qrcode::EcLevel::L)?;
+    println!("{}", qr.render::<qrcode::render::unicode::Dense1x2>().quiet_zone(true).build());
+    println!("Scan with the phone's camera, or in Winktower enter:\n  code     {} {}\n  address  {url}\nWorks once, for 5 minutes.", &code[..3], &code[3..]);
+    Ok(())
 }

@@ -39,6 +39,8 @@ export type Session = {
   last_message?: string | null;
   started_at: string;
   updated_at: string;
+  /** As `Approval.tower`. */
+  tower?: string;
 };
 
 export type Approval = {
@@ -52,6 +54,8 @@ export type Approval = {
   created_at: string;
   suggestions: unknown[];
   always_label: string | null;
+  /** The `baseUrl` of the computer it came from. Set here, not by the tower. */
+  tower?: string;
 };
 
 export type Question = { question: string; options: { label: string; description?: string }[]; multiSelect?: boolean };
@@ -81,36 +85,50 @@ export type Snapshot = { sessions: Session[]; approvals: Approval[] };
 
 export type Creds = { baseUrl: string; token: string; deviceId: string };
 
+/** `vps` for https://vps.tail1234.ts.net. */
+export const towerName = (baseUrl: string) => baseUrl.replace(/^https?:\/\//, '').split(/[.:]/)[0];
+
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
     super(message);
   }
 }
 
-const KEY = 'tower';
-// The token can approve commands: never synced or restored to another phone.
+const KEY = 'towers';
+/** Before a phone could pair with more than one computer: a single `Creds`. */
+const OLD_KEY = 'tower';
+// The tokens can approve commands: never synced or restored to another phone.
 const STORE = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
 
 // Read from the Keychain once, not on every request.
-let creds: Creds | undefined;
+let towers: Creds[] | undefined;
 
-export async function getCreds(): Promise<Creds | null> {
-  if (!creds) {
-    const raw = await SecureStore.getItemAsync(KEY, STORE);
-    if (raw) creds = JSON.parse(raw) as Creds;
-  }
-  return creds ?? null;
+async function save(next: Creds[]) {
+  await SecureStore.setItemAsync(KEY, JSON.stringify(next), STORE);
+  await SecureStore.deleteItemAsync(OLD_KEY, STORE);
+  towers = next;
 }
 
-/** Stands in for a Mac, in memory only: closing the app ends it. */
-const SAMPLE: Creds = { baseUrl: 'sample', token: 'sample', deviceId: 'sample' };
-export const isSample = () => creds === SAMPLE;
+/** Every computer this phone is paired with. */
+export async function getTowers(): Promise<Creds[]> {
+  if (!towers) {
+    const raw = await SecureStore.getItemAsync(KEY, STORE);
+    const old = raw ? null : await SecureStore.getItemAsync(OLD_KEY, STORE);
+    if (old) await save([JSON.parse(old) as Creds]);
+    else towers = raw ? (JSON.parse(raw) as Creds[]) : [];
+  }
+  return towers ?? [];
+}
 
-/** Try the app without a Mac. Never takes the place of a real one. */
+/** Stands in for a computer, in memory only: closing the app ends it. */
+const SAMPLE: Creds = { baseUrl: 'sample', token: 'sample', deviceId: 'sample' };
+export const isSample = () => towers?.[0] === SAMPLE;
+
+/** Try the app without a computer. Never takes the place of a real one. */
 export async function startSample(): Promise<void> {
-  if ((await getCreds()) && !isSample()) return;
+  if ((await getTowers()).length && !isSample()) return;
   restartSample();
-  creds = SAMPLE;
+  towers = [SAMPLE];
 }
 
 /** The token goes wherever this points, so: HTTPS, or a local address while developing. */
@@ -118,7 +136,7 @@ export function normalizeBaseUrl(input: string): string {
   const url = input.trim().replace(/\/+$/, '');
   if (/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(url)) return url;
   if (__DEV__ && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(url)) return url;
-  throw new Error('Use the https://….ts.net address of your Mac.');
+  throw new Error('Use the https://….ts.net address of your computer.');
 }
 
 async function request(to: Pick<Creds, 'baseUrl'> & { token?: string }, path: string, method = 'GET', body?: unknown) {
@@ -141,45 +159,37 @@ async function request(to: Pick<Creds, 'baseUrl'> & { token?: string }, path: st
   }
 }
 
-async function authed(path: string, method?: string, body?: unknown) {
-  const creds = await getCreds();
-  if (!creds) throw new ApiError(401, 'Not paired.');
-  return request(creds, path, method, body);
-}
-
 export async function pair(address: string, code: string, name: string): Promise<void> {
   const baseUrl = normalizeBaseUrl(address);
   const out = await request({ baseUrl }, '/api/pair', 'POST', { pairing_code: code.trim(), name });
   const paired: Creds = { baseUrl, token: out.token, deviceId: out.device_id };
-  await SecureStore.setItemAsync(KEY, JSON.stringify(paired), STORE);
-  creds = paired;
+  // Pairing the same computer again replaces it.
+  await save([...(isSample() ? [] : await getTowers()).filter((t) => t.baseUrl !== baseUrl), paired]);
 }
 
-/** Revoke on the Mac, then forget. Returns false if the Mac couldn't be told. */
-export async function unpair(): Promise<boolean> {
-  const old = await getCreds();
+/** Revoke on that computer, then forget it. Returns false if it couldn't be told. */
+export async function unpair(tower: Creds): Promise<boolean> {
   if (isSample()) {
-    creds = undefined;
+    towers = undefined;
     return true;
   }
-  const told =
-    !old ||
-    (await request(old, `/api/devices/${old.deviceId}`, 'DELETE').then(
-      () => true,
-      (e) => e instanceof ApiError && e.status === 401,
-    ));
-  await SecureStore.deleteItemAsync(KEY, STORE);
-  creds = undefined;
+  const told = await request(tower, `/api/devices/${tower.deviceId}`, 'DELETE').then(
+    () => true,
+    (e) => e instanceof ApiError && e.status === 401,
+  );
+  await save((await getTowers()).filter((t) => t.baseUrl !== tower.baseUrl));
   return told;
 }
 
-export const getState = async (): Promise<Snapshot> => (isSample() ? sampleState() : authed('/api/state'));
+export const getState = async (tower: Creds): Promise<Snapshot> => (isSample() ? sampleState() : request(tower, '/api/state'));
 
 /** `gone`: answered elsewhere, timed out or withdrawn. */
-export async function decide(id: string, decision: Decision): Promise<'sent' | 'gone'> {
-  if (isSample()) return decideSample(id, decision);
+export async function decide(a: Approval, decision: Decision): Promise<'sent' | 'gone'> {
+  if (isSample()) return decideSample(a.id, decision);
+  const tower = (await getTowers()).find((t) => t.baseUrl === a.tower);
+  if (!tower) return 'gone';
   try {
-    await authed(`/api/approvals/${encodeURIComponent(id)}`, 'POST', decision);
+    await request(tower, `/api/approvals/${encodeURIComponent(a.id)}`, 'POST', decision);
     return 'sent';
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) return 'gone';
@@ -187,33 +197,37 @@ export async function decide(id: string, decision: Decision): Promise<'sent' | '
   }
 }
 
-export async function setPushToken(expoPushToken: string): Promise<void> {
-  const creds = await getCreds();
-  if (!creds) return;
-  await request(creds, `/api/devices/${creds.deviceId}/push-token`, 'POST', { expo_push_token: expoPushToken });
+/** Tells every computer. Returns the names of those that couldn't be told. */
+export async function setPushToken(expoPushToken: string): Promise<string[]> {
+  const all = await getTowers();
+  const sent = await Promise.allSettled(all.map((t) => request(t, `/api/devices/${t.deviceId}/push-token`, 'POST', { expo_push_token: expoPushToken })));
+  return all.filter((_, i) => sent[i].status === 'rejected').map((t) => towerName(t.baseUrl));
 }
 
-/** What this phone wants to hear about. */
+/** What this phone wants to hear about. The same everywhere. */
 export type Notify = { requests: boolean; questions: boolean; finished: boolean };
 
+/** As the first reachable computer has it. */
 export async function getNotify(): Promise<Notify | undefined> {
-  const me = (await getCreds())?.deviceId;
   if (isSample()) return undefined;
-  const devices: { id: string; notify?: Notify }[] = await authed('/api/devices');
-  return devices.find((d) => d.id === me)?.notify;
+  for (const t of await getTowers()) {
+    const devices: { id: string; notify?: Notify }[] | undefined = await request(t, '/api/devices').catch(() => undefined);
+    const mine = devices?.find((d) => d.id === t.deviceId)?.notify;
+    if (mine) return mine;
+  }
+  return undefined;
 }
 
 export async function setNotify(notify: Notify): Promise<void> {
-  await authed(`/api/devices/${(await getCreds())?.deviceId}/notify`, 'POST', notify);
+  await Promise.all((await getTowers()).map((t) => request(t, `/api/devices/${t.deviceId}/notify`, 'POST', notify)));
 }
 
 // The tower sends a keep-alive every 5 s; silence this long means the connection is dead.
 const SILENT_MS = 12_000;
 
 /** Every state change, pushed. Returns when the stream ends; throws when it can't be opened. */
-export async function watchEvents(onSnapshot: (s: Snapshot) => void, signal: AbortSignal): Promise<void> {
-  const creds = await getCreds();
-  if (!creds || signal.aborted) return;
+export async function watchEvents(creds: Creds, onSnapshot: (s: Snapshot) => void, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return;
   if (isSample()) return watchSample(onSnapshot, signal);
   const abort = new AbortController();
   const stop = () => abort.abort();
