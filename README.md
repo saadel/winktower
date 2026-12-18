@@ -2,7 +2,7 @@
 
 <h1 align="center">Winktower</h1>
 
-<p align="center">Answer your coding agents from the Mac menu bar or your phone.</p>
+<p align="center">See what your coding agents are doing and answer them, from the Mac menu bar or your phone.</p>
 
 <p align="center">
   <a href="https://github.com/saadel/winktower/actions/workflows/ci.yml"><img src="https://github.com/saadel/winktower/actions/workflows/ci.yml/badge.svg" alt="CI status" /></a>
@@ -15,11 +15,14 @@
   <img src="docs/phone.png" width="185" alt="The phone app with two requests waiting" />
 </p>
 
-Coding agents keep stopping to ask permission or a question. Winktower collects those requests in
-one place. No account, server or analytics.
+Coding agents keep stopping to ask permission or a question, or finish while you look elsewhere.
+Winktower shows every session in one place and collects their requests. No account, server or
+analytics.
 
+- See which agents are working, which finished and wait on you, and what they said last; get a
+  notification when one finishes if you like
 - Allow, deny with a reason, answer questions and approve plans
-- See who is working, done or waiting; open Claude Code threads in Claude desktop
+- Open Claude Code threads in Claude desktop
 - Answer from your phone over your own [Tailscale](https://tailscale.com) network, with an optional
   Face ID lock
 - If Winktower isn't running, agents ask in their own window as usual
@@ -31,6 +34,10 @@ one place. No account, server or analytics.
 | OpenCode 2, Antigravity | Yes | No |
 
 More agents are on the way.
+
+<p align="center">
+  <img src="docs/agents.png" width="400" alt="The Mac panel listing four sessions: two working, one waiting for a reply, one done" />
+</p>
 
 ## Install
 
@@ -48,15 +55,17 @@ Then **Connect** your agents in Settings → Agents. This adds hooks to each age
 saves a `.bak` copy; **Disconnect** removes them. To uninstall, disconnect, run
 `brew uninstall winktower` and delete `~/Library/Application Support/Agent Tower`.
 
-Phone app (iPhone; Android is untested): [build it yourself](apps/mobile/README.md).
+Phone app: [join the iPhone beta on TestFlight](https://testflight.apple.com/join/YQkqdFyn), or [build it yourself](apps/mobile/README.md)
+(Android is untested). No Mac yet? It has sample requests to try.
 
 | Keys | |
 |---|---|
-| ⌘⇧Y | Open or close the panel, from anywhere |
+| ⌘⇧Y | Open or close the panel, from anywhere (change it in Settings → Shortcuts) |
 | ⌘Y / ⌘N | Allow / deny the oldest request |
 | ⌥⌘Y | Allow, and don't ask again |
 | ⌘E | Show the whole request |
 | ⌘1 / ⌘2 | Now / History |
+| ⌘Q | Quit |
 
 ## Security
 

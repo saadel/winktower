@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use rune::tok::{Family, TextStyle, type_};
-use rune::{Color, Cx, El, Icon, LoginItemStatus, SharedWindowSpec, col, el, icon, row, spacer, text};
-use rune_kit::{Kit, SegmentedControl, Switch};
+use rune::{Color, Cx, El, Icon, LoginItemStatus, SharedWindowSpec, Shortcut, ShortcutError, col, el, icon, row, spacer, text};
+use rune_kit::{Kit, SegmentedControl, ShortcutRecorder, ShortcutRecorderState, Switch, shortcut_error_message};
 use tower_core::{Agent, install, tailnet::{self, Tailnet}};
 
 use crate::settings::{self, Appearance, OnRequest};
@@ -80,6 +80,8 @@ pub struct Prefs {
     sharing: Sharing,
     /// What "Copy" last copied, so the button can say so.
     pub copied: Option<String>,
+    /// The open-panel chord recorder on the Shortcuts page.
+    pub hotkey: ShortcutRecorderState,
 }
 
 #[derive(Default, PartialEq)]
@@ -277,7 +279,29 @@ fn set_connected(s: &mut Bar, agent: Agent, on: bool) {
     s.prefs.all_agents = true; // disconnecting mustn't make the row vanish
 }
 
+/// Swap the open-panel chord for `next` (None: no chord) and save it. On error the old one stays.
+pub fn set_hotkey(s: &mut Bar, next: Option<&Shortcut>) -> Result<(), ShortcutError> {
+    let me = s.me.as_ref().ok_or(ShortcutError::NotRunning)?;
+    let new = next.map(|k| me.register_shortcut(k.clone(), |s, _| s.toggle_panel())).transpose()?;
+    if let Some(old) = s.hotkey
+        && let Err(e) = me.unregister_shortcut(old)
+    {
+        if let Some(new) = new {
+            me.unregister_shortcut(new)?;
+        }
+        return Err(e);
+    }
+    s.hotkey = new;
+    let chord = next.map(|k| k.to_string()).unwrap_or_default();
+    settings::update(|st| st.hotkey = chord.into());
+    Ok(())
+}
+
 fn on_key(s: &mut Bar, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
+    if ev.is_command('q') {
+        tx.quit();
+        return true;
+    }
     if ev.is_command('w') || ev.key == rune::Key::Escape {
         tx.close_window();
         return true;
@@ -340,7 +364,7 @@ pub fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
         Page::Requests => requests(&p, &k),
         Page::Agents => agents(s, &p),
         Page::Devices => devices(s, &p),
-        Page::Shortcuts => shortcuts(&p),
+        Page::Shortcuts => shortcuts(s, &p, &k),
         Page::About => about(&p),
     };
     col().key("prefs").w(WINDOW_W).fill(p.bg)
@@ -721,7 +745,7 @@ fn devices(s: &Bar, p: &Palette) -> El {
     page.child(list)
 }
 
-fn shortcuts(p: &Palette) -> El {
+fn shortcuts(s: &Bar, p: &Palette, k: &Kit) -> El {
     let keycap = |k: &str| {
         el().h(22.0).px(7.0).radius(5.0).center().fill(p.hover).border(1.0, p.border)
             .child(text(k.to_string()).font(type_::LABEL.family(Family::Mono)).color(p.text))
@@ -737,8 +761,23 @@ fn shortcuts(p: &Palette) -> El {
             .child(spacer())
             .child(caps)
     };
+    let me = s.me.clone();
+    let message = move |e: &ShortcutError, chord: Option<&Shortcut>| match (e, chord, me.as_ref().zip(chord).and_then(|(me, c)| me.shortcut_owner(c))) {
+        (ShortcutError::Conflict, Some(c), Some(owner)) => format!("{} is used by {owner}.", c.keycaps().join(" ")),
+        _ => shortcut_error_message(e, chord),
+    };
+    let recorder = ShortcutRecorder::new("hotkey", &s.prefs.hotkey, |s: &mut Bar| &mut s.prefs.hotkey)
+        .label("Open or close the panel")
+        .on_change(|s, next, _| set_hotkey(s, next))
+        .error_message(message)
+        .width(160.0)
+        .build(k);
     col().w_full().gap(0.0)
-        .child(line("Open or close the panel", &["⌘", "⇧", "Y"], "anywhere"))
+        .child(row().w_full().min_h(34.0).gap(12.0).center_y()
+            .child(text("Open or close the panel").font(BODY).color(p.text))
+            .child(text("anywhere").font(type_::LABEL).color(p.dim))
+            .child(spacer())
+            .child(recorder))
         .child(divider(p))
         .child(line("Allow the oldest request", &["⌘", "Y"], "in the panel"))
         .child(line("Allow, don't ask again", &["⌥", "⌘", "Y"], "in the panel"))
@@ -748,7 +787,7 @@ fn shortcuts(p: &Palette) -> El {
         .child(line("Close the panel", &["esc"], "in the panel"))
         .child(divider(p))
         .child(line("Settings", &["⌘", ","], ""))
-        .child(line("Quit", &["⌘", "Q"], "in the panel"))
+        .child(line("Quit", &["⌘", "Q"], ""))
 }
 
 fn about(p: &Palette) -> El {

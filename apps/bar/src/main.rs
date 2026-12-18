@@ -61,6 +61,8 @@ pub struct Bar {
     pub scene_prefs: bool,
     /// Forces light or dark (headless scenes); otherwise the appearance setting decides.
     pub dark_override: Option<bool>,
+    /// The registered open-panel chord.
+    pub hotkey: Option<rune::ShortcutId>,
 }
 
 impl Bar {
@@ -255,12 +257,8 @@ fn main() {
         scenes: ui::SCENES,
         ..AppSpec::new("Winktower", (ui::PANEL_W, 220.0), || unreachable!(), ui::view)
     };
-    let mut app = App::new(spec).windowless().accessory().configured_options(WindowOptions::launcher_panel())
+    let app = App::new(spec).windowless().accessory().configured_options(WindowOptions::launcher_panel())
         .compositor(glass::Edge::default());
-    // Snapshots must work while the real app holds the hotkey.
-    if !headless {
-        app = app.global_shortcut("cmd+shift+y", |s, _| s.toggle_panel());
-    }
     let app = app
         .on_focus(|_, focused, tx| {
             if !focused {
@@ -278,7 +276,11 @@ fn main() {
         store: init_store,
         me: init_me,
         tab: Tab::Now,
-        prefs: prefs::Prefs::default(),
+        prefs: {
+            let mut p = prefs::Prefs::default();
+            p.hotkey = rune_kit::ShortcutRecorderState::new(settings::get().hotkey.parse().ok());
+            p
+        },
         deny_draft: None,
         expanded: None,
         picks: HashSet::new(),
@@ -286,6 +288,7 @@ fn main() {
         focus: false,
         scene_prefs: false,
         dark_override: None,
+        hotkey: None,
     })
     .on_ready(move |_| {
         // Runs once the event loop is up (Rune's advice for tray, network and slow setup).
@@ -293,6 +296,14 @@ fn main() {
             return;
         }
         panel::install_tray(ready_me.clone());
+        // Registered at runtime (not headless) so it can change, and so snapshots work while
+        // the real app holds it.
+        ready_me.update(|s, _| {
+            let chord = settings::get().hotkey.parse().ok();
+            if let Err(e) = prefs::set_hotkey(s, chord.as_ref()) {
+                eprintln!("winktower: couldn't register {}: {e}", settings::get().hotkey);
+            }
+        });
         bridge::start(store.clone(), ready_me.clone());
     })
     .run();

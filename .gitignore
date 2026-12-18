@@ -1,3 +1,4 @@
 target/
 apps/bar/target/
 *.json.bak
+.DS_Store
