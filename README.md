@@ -27,11 +27,12 @@ analytics.
   Face ID lock
 - If Winktower isn't running, agents ask in their own window as usual
 
-| Agent | Requests | Questions and plans |
-|---|---|---|
-| Claude Code | Yes | Yes |
-| Codex | Yes, once you trust the hooks | No |
-| OpenCode 2, Antigravity | Yes | No |
+| Agent | Requests | Questions and plans | Working and finished |
+|---|---|---|---|
+| Claude Code | Yes | Yes | Yes |
+| Codex | Yes, once you trust the hooks | No | Yes |
+| OpenCode | Yes | No | Yes |
+| Antigravity | Yes | No | No |
 
 More agents are on the way.
 
