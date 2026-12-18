@@ -664,7 +664,14 @@ fn day_label(t: DateTime<Utc>) -> String {
 pub const SCENES: &[(&str, fn(&mut Bar))] = &[
     ("approvals", |s| { s.snap = demo(true); s.dark_override = Some(true); }),
     ("approvals-light", |s| { s.snap = demo(true); s.dark_override = Some(false); }),
-    ("sessions", |s| { s.snap = demo(false); s.dark_override = Some(true); }),
+    ("sessions", |s| {
+        s.snap = demo(false);
+        let mut oc = s.snap.sessions[0].clone();
+        (oc.key, oc.agent, oc.project, oc.last_tool) = ("f".into(), Agent::OpenCode, "billing".into(), Some("edit".into()));
+        oc.updated_at -= Duration::seconds(40);
+        s.snap.sessions.insert(1, oc);
+        s.dark_override = Some(true);
+    }),
     ("expanded", |s| { s.snap = demo(true); s.expanded = Some(s.snap.approvals[0].id); s.dark_override = Some(true); }),
     ("empty", |s| { s.snap = Snapshot::default(); s.dark_override = Some(true); }),
     ("quiet", |s| { prefs::scene(s, prefs::Page::Agents, true); s.scene_prefs = false; s.snap = Snapshot::default(); }),

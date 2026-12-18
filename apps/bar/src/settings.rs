@@ -3,6 +3,7 @@
 //!
 //! Settings are read by the UI thread and the server thread, so they live in a global.
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::RwLock;
 
@@ -72,7 +73,7 @@ impl Appearance {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub on_request: OnRequest,
@@ -81,6 +82,8 @@ pub struct Settings {
     pub sound: bool,
     pub appearance: Appearance,
     pub keep_history: bool,
+    /// Global chord that opens the panel, as Rune parses it ("cmd+shift+y"). Empty: none.
+    pub hotkey: Cow<'static, str>,
 }
 
 const DEFAULTS: Settings = Settings {
@@ -89,6 +92,7 @@ const DEFAULTS: Settings = Settings {
     sound: true,
     appearance: Appearance::System,
     keep_history: true,
+    hotkey: Cow::Borrowed("cmd+shift+y"),
 };
 
 impl Default for Settings {
@@ -103,7 +107,7 @@ static SETTINGS: RwLock<Settings> = RwLock::new(DEFAULTS);
 static PERSIST: RwLock<bool> = RwLock::new(false);
 
 pub fn get() -> Settings {
-    *SETTINGS.read().unwrap()
+    SETTINGS.read().unwrap().clone()
 }
 
 /// Change settings and save them.
@@ -111,7 +115,7 @@ pub fn update(f: impl FnOnce(&mut Settings)) {
     let s = {
         let mut s = SETTINGS.write().unwrap();
         f(&mut s);
-        *s
+        s.clone()
     };
     if *PERSIST.read().unwrap() {
         write_json("settings.json", &s);
