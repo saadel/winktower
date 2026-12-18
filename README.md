@@ -55,7 +55,8 @@ Then **Connect** your agents in Settings → Agents. This adds hooks to each age
 saves a `.bak` copy; **Disconnect** removes them. To uninstall, disconnect, run
 `brew uninstall winktower` and delete `~/Library/Application Support/Agent Tower`.
 
-Phone app (iPhone; Android is untested): [build it yourself](apps/mobile/README.md).
+Phone app: [join the iPhone beta on TestFlight](https://testflight.apple.com/join/YQkqdFyn), or [build it yourself](apps/mobile/README.md)
+(Android is untested). No Mac yet? It has sample requests to try.
 
 | Keys | |
 |---|---|
