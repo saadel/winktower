@@ -3,12 +3,12 @@ import { useCallback, useEffect, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 
 import { answerRequest } from '../answer';
-import { AGENT_LABEL, Approval, Decision, getCreds, headline, isSample, PRIORITY, questionsOf, Session, SessionState, Snapshot, startSample } from '../api';
+import { AGENT_LABEL, Approval, Decision, getTowers, headline, isSample, PRIORITY, questionsOf, Session, SessionState, Snapshot, startSample, towerName } from '../api';
 import { DenySheet } from '../DenySheet';
 import { registerPush } from '../push';
 import { QuestionForm } from '../QuestionForm';
 import { ago, Button, Group, Logo, Scene, styles, tilde, useColors, useNow } from '../ui';
-import { forget, refresh, useTower } from '../useTower';
+import { forget, isUnpaired, Live, refresh, useTower } from '../useTower';
 
 const STATE: Record<SessionState, string> = {
   needs_approval: 'Needs approval',
@@ -21,19 +21,32 @@ export default function Home() {
   const [paired, setPaired] = useState<string | null>();
   useFocusEffect(
     useCallback(() => {
-      getCreds().then((creds) => setPaired(creds?.token ?? null));
+      getTowers().then((all) => setPaired(all.map((t) => t.token).join() || null));
     }, []),
   );
   if (paired === undefined) return null;
-  // Keyed by the token: pairing again starts over with the new one.
+  // Keyed by the tokens: pairing or unpairing starts over.
   return paired ? <List key={paired} /> : <Redirect href="/pair" />;
 }
 
 /** How things are, in a glance. */
-function scene(snapshot: Snapshot | null, trouble: 'unpaired' | 'unreachable' | null, since: string): Parameters<typeof Scene>[0] {
-  if (trouble === 'unpaired') return { mood: 'lost', title: 'No longer paired', detail: 'This phone’s access was removed on the Mac.' };
-  if (trouble) return { mood: 'lost', title: 'Can’t reach your Mac', detail: `Is it awake, with Tailscale on here and there? Still trying.${snapshot ? ` Last heard: ${since}.` : ''}` };
-  if (!snapshot) return { mood: 'watching', title: 'Finding your Mac…' };
+function scene(snapshot: Snapshot | null, towers: Live[], now: number): Parameters<typeof Scene>[0] {
+  const names = (ts: Live[]) => ts.map((t) => towerName(t.creds.baseUrl)).join(', ');
+  const unpaired = towers.filter(isUnpaired);
+  const unreachable = towers.filter((t) => t.error && !isUnpaired(t));
+  if (towers.length && unpaired.length === towers.length) return { mood: 'lost', title: 'No longer paired', detail: `This phone’s access was removed on ${names(unpaired)}.` };
+  if (towers.length && unpaired.length + unreachable.length === towers.length) {
+    const since = towers.length === 1 && towers[0].at ? ` Last heard: ${ago(towers[0].at, now)}.` : '';
+    return { mood: 'lost', title: `Can’t reach ${names(unreachable)}`, detail: `Is it awake, with Tailscale on here and there? Still trying.${since}` };
+  }
+  if (!snapshot) return { mood: 'watching', title: `Finding ${names(towers) || 'your computer'}…` };
+  // Some computers answer: say what's wrong with the others, under the news.
+  const trouble = [unreachable.length && `Can’t reach ${names(unreachable)}.`, unpaired.length && `No longer paired with ${names(unpaired)}.`].filter(Boolean).join(' ');
+  const news = basics(snapshot);
+  return { ...news, detail: [news.detail, trouble].filter(Boolean).join(' ') || undefined };
+}
+
+function basics(snapshot: Snapshot): Parameters<typeof Scene>[0] {
   const projects = (state: SessionState) => [...new Set(snapshot.sessions.filter((s) => s.state === state).map((s) => s.project))];
   const asking = snapshot.approvals.length;
   const yours = projects('waiting_for_input');
@@ -48,17 +61,20 @@ function scene(snapshot: Snapshot | null, trouble: 'unpaired' | 'unreachable' | 
 function List() {
   const c = useColors();
   const now = useNow();
-  const { snapshot, error, unpaired, at } = useTower();
+  const { snapshot, towers } = useTower();
+  const unpaired = towers.some(isUnpaired);
+  /** Where each item came from, when there's more than one place. */
+  const where = (tower?: string) => (towers.length > 1 && tower ? towerName(tower) : undefined);
   const [pulling, setPulling] = useState(false);
   useEffect(() => {
     registerPush();
   }, []);
 
   const approvals = snapshot?.approvals ?? [];
-  const waiting = new Set(approvals.map((a) => a.session_key));
+  const waiting = new Set(approvals.map((a) => a.tower + a.session_key));
   // Sessions with a request are already above, as the request.
   const sessions = (snapshot?.sessions ?? [])
-    .filter((s) => !waiting.has(s.key))
+    .filter((s) => !waiting.has(s.tower + s.key))
     .sort((a, b) => PRIORITY[a.state] - PRIORITY[b.state] || b.updated_at.localeCompare(a.updated_at));
 
   return (
@@ -76,23 +92,23 @@ function List() {
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.screen}
         refreshControl={<RefreshControl tintColor="#FFFFFF" refreshing={pulling} onRefresh={() => { setPulling(true); refresh().finally(() => setPulling(false)); }} />}>
-        <Scene big={approvals.length + sessions.length === 0} {...scene(snapshot, error && (unpaired ? 'unpaired' : 'unreachable'), ago(at, now))} />
+        <Scene big={approvals.length + sessions.length === 0} {...scene(snapshot, towers, now)} />
         {unpaired && <Button label="Pair again" color={c.green} textColor={c.onGreen} onPress={() => router.push('/pair')} />}
 
         {isSample() && <Text style={[styles.small, { color: c.dim, textAlign: 'center' }]}>These are samples. Nothing here runs.</Text>}
 
-        {approvals.map((a) => <Request key={a.id} approval={a} now={now} />)}
+        {approvals.map((a) => <Request key={a.id} approval={a} where={where(a.tower)} now={now} />)}
 
         {sessions.length > 0 && (
           <Group title={approvals.length > 0 ? 'Other sessions' : 'Sessions'}>
-            {sessions.map((s) => <SessionRow key={s.key} session={s} now={now} />)}
+            {sessions.map((s) => <SessionRow key={s.tower + s.key} session={s} where={where(s.tower)} now={now} />)}
           </Group>
         )}
 
         {isSample() && (
           <View>
             {snapshot && approvals.length === 0 && <Button quiet label="Show the samples again" textColor={c.blue} onPress={startSample} />}
-            <Button quiet label="Pair with your Mac" textColor={c.blue} onPress={() => router.push('/pair')} />
+            <Button quiet label="Pair with your computer" textColor={c.blue} onPress={() => router.push('/pair')} />
           </View>
         )}
       </ScrollView>
@@ -110,13 +126,13 @@ function hasMore(a: Approval): boolean {
   return rows > SHOWN || input.command !== a.summary || Object.keys(input).some((k) => k !== 'command' && k !== 'description');
 }
 
-function Request({ approval: a, now }: { approval: Approval; now: number }) {
+function Request({ approval: a, where, now }: { approval: Approval; where?: string; now: number }) {
   const c = useColors();
   const [busy, setBusy] = useState(false);
   const [denying, setDenying] = useState(false);
   const answer = async (decision: Decision) => {
     setBusy(true);
-    const result = await answerRequest(a.id, decision);
+    const result = await answerRequest(a, decision);
     setBusy(false);
     if (result === 'kept') return;
     setDenying(false);
@@ -129,7 +145,7 @@ function Request({ approval: a, now }: { approval: Approval; now: number }) {
       <View style={{ flex: 1 }}>
         <View style={styles.line}>
           <Text style={[styles.title, { color: c.text, flex: 1 }]}>{a.project}</Text>
-          <Text style={[styles.small, { color: c.dim }]}>{ago(a.created_at, now)}</Text>
+          <Text style={[styles.small, { color: c.dim }]}>{[where, ago(a.created_at, now)].filter(Boolean).join(' · ')}</Text>
         </View>
         <Text style={[styles.small, { color: c.amber, fontWeight: '600' }]}>{headline(a)}</Text>
       </View>
@@ -165,7 +181,7 @@ function Request({ approval: a, now }: { approval: Approval; now: number }) {
   );
 }
 
-function SessionRow({ session: s, now }: { session: Session; now: number }) {
+function SessionRow({ session: s, where, now }: { session: Session; where?: string; now: number }) {
   const c = useColors();
   const [open, setOpen] = useState(false);
   const color = { needs_approval: c.amber, waiting_for_input: c.green, working: c.blue, done: c.dim }[s.state];
@@ -178,7 +194,7 @@ function SessionRow({ session: s, now }: { session: Session; now: number }) {
         <Text style={[styles.small, { color, fontWeight: '600' }]}>{STATE[s.state]}</Text>
       </View>
       <Text style={[styles.small, { color: c.dim }]}>
-        {[AGENT_LABEL[s.agent], s.state === 'working' && s.last_tool, ago(s.updated_at, now)].filter(Boolean).join(' · ')}
+        {[where, AGENT_LABEL[s.agent], s.state === 'working' && s.last_tool, ago(s.updated_at, now)].filter(Boolean).join(' · ')}
       </Text>
       {!!s.last_message && <Text numberOfLines={open ? undefined : 2} style={{ fontSize: 15, lineHeight: 21, color: c.text, paddingTop: 2 }}>{s.last_message}</Text>}
       </View>

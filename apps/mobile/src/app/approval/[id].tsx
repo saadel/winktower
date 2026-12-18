@@ -4,7 +4,7 @@ import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { answerRequest } from '../../answer';
-import { AGENT_LABEL, Decision, headline, questionsOf } from '../../api';
+import { AGENT_LABEL, Decision, headline, questionsOf, towerName } from '../../api';
 import { DenySheet } from '../../DenySheet';
 import { QuestionForm } from '../../QuestionForm';
 import { ToolInput } from '../../ToolInput';
@@ -23,7 +23,7 @@ function ApprovalScreen({ id }: { id: string }) {
   const c = useColors();
   const now = useNow();
   const insets = useSafeAreaInsets();
-  const { snapshot, error } = useTower();
+  const { snapshot, towers } = useTower();
   const [denying, setDenying] = useState(false);
   const [busy, setBusy] = useState(false);
   // Set once we leave, so our own answer isn't reported as "answered elsewhere".
@@ -47,14 +47,14 @@ function ApprovalScreen({ id }: { id: string }) {
 
   const answer = async (decision: Decision) => {
     setBusy(true);
-    if ((await answerRequest(id, decision)) !== 'kept') leave();
+    if ((await answerRequest(approval!, decision)) !== 'kept') leave();
     setBusy(false);
   };
 
   if (!approval) {
     return (
       <View style={[styles.screen, { paddingTop: 40 }]}>
-        <Text style={[styles.body, { color: c.dim, textAlign: 'center' }]}>{error ? 'Can’t reach your Mac. Retrying…' : 'Loading the request…'}</Text>
+        <Text style={[styles.body, { color: c.dim, textAlign: 'center' }]}>{towers.some((t) => t.error) ? 'Can’t reach your computer. Retrying…' : 'Loading the request…'}</Text>
         <Button quiet label="Back to sessions" textColor={c.blue} onPress={toList} />
       </View>
     );
@@ -62,7 +62,7 @@ function ApprovalScreen({ id }: { id: string }) {
 
   const questions = questionsOf(approval);
   const agent = AGENT_LABEL[approval.agent];
-  const cwd = snapshot?.sessions.find((s) => s.key === approval.session_key)?.cwd;
+  const cwd = snapshot?.sessions.find((s) => s.key === approval.session_key && s.tower === approval.tower)?.cwd;
   return (
     <View style={{ flex: 1 }}>
       <Stack.Screen options={{ title: approval.project }} />
@@ -71,7 +71,7 @@ function ApprovalScreen({ id }: { id: string }) {
           <Logo agent={approval.agent} size={32} />
           <View style={{ flex: 1, gap: 2 }}>
             <Text accessibilityRole="header" style={{ fontSize: 22, fontWeight: '700', color: c.text }}>{headline(approval)}</Text>
-            <Text style={[styles.small, { color: c.dim }]}>{[cwd && tilde(cwd), ago(approval.created_at, now)].filter(Boolean).join(' · ')}</Text>
+            <Text style={[styles.small, { color: c.dim }]}>{[towers.length > 1 && approval.tower && towerName(approval.tower), cwd && tilde(cwd), ago(approval.created_at, now)].filter(Boolean).join(' · ')}</Text>
           </View>
         </View>
         {questions.length > 0 ? (
