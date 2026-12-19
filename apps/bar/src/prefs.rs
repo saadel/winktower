@@ -206,6 +206,7 @@ pub fn refresh_agents(s: &mut Bar) {
     s.prefs.agents = CONNECTABLE.iter().map(|&agent| {
         let path = config_path(agent);
         let installed = path.as_deref().is_some_and(|p| is_connected(agent, p));
+        s.store.set_agent_enabled(agent, installed);
         let error = before.iter().find(|h| h.agent == agent).and_then(|h| h.error.clone());
         AgentHook { agent, installed, untrusted: installed && untrusted(agent, path.as_deref()), path, error }
     }).collect();
@@ -275,6 +276,7 @@ fn set_connected(s: &mut Bar, agent: Agent, on: bool) {
     };
     hook.error = result.err().map(|e| format!("{e:#}"));
     hook.installed = is_connected(agent, &path);
+    s.store.set_agent_enabled(agent, hook.installed);
     hook.untrusted = hook.installed && untrusted(agent, Some(&path));
     s.prefs.all_agents = true; // disconnecting mustn't make the row vanish
 }

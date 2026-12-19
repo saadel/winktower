@@ -184,6 +184,11 @@ pub fn is_installed(settings_path: &Path, marker: &str) -> bool {
 /// The OpenCode plugin, written as a file into OpenCode's plugin folder.
 pub const OPENCODE_PLUGIN: &str = include_str!("../assets/opencode-plugin.js");
 
+/// The OpenCode plugin pointed at `addr`.
+pub fn opencode_plugin(addr: &str) -> String {
+    OPENCODE_PLUGIN.replace(crate::DEFAULT_ADDR, addr)
+}
+
 /// Where OpenCode loads user plugins from (`$XDG_CONFIG_HOME/opencode/plugins`).
 pub fn opencode_plugin_path() -> Option<std::path::PathBuf> {
     let config = std::env::var_os("XDG_CONFIG_HOME")
@@ -230,12 +235,16 @@ fn read_json(path: &Path) -> anyhow::Result<Value> {
 fn write_json(path: &Path, doc: &Value) -> anyhow::Result<()> {
     if path.exists() {
         let bak = path.with_extension("json.bak");
-        std::fs::copy(path, &bak).with_context(|| format!("backing up to {}", bak.display()))?;
+        if !bak.exists() {
+            std::fs::copy(path, &bak).with_context(|| format!("backing up to {}", bak.display()))?;
+        }
     } else if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     let text = serde_json::to_string_pretty(doc)? + "\n";
-    std::fs::write(path, text).with_context(|| format!("writing {}", path.display()))
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, text).with_context(|| format!("writing {}", tmp.display()))?;
+    std::fs::rename(&tmp, path).with_context(|| format!("replacing {}", path.display()))
 }
 
 #[cfg(test)]
@@ -305,6 +314,20 @@ mod tests {
 
         let copilot: Value = serde_json::from_str(&copilot_hook_file(addr)).unwrap();
         assert!(copilot["hooks"]["PreToolUse"][0]["bash"].as_str().unwrap().contains(&marker(addr, "copilot")));
+        assert!(opencode_plugin("127.0.0.1:48000").contains("http://127.0.0.1:48000/hooks/opencode"));
+
+        // Backup keeps the pre-Winktower file across repeated connect/disconnect calls.
+        let bak_dir = dir.join("bak");
+        let cfg = bak_dir.join("settings.json");
+        std::fs::create_dir_all(&bak_dir).unwrap();
+        let original = r#"{"original":true}"#;
+        std::fs::write(&cfg, original).unwrap();
+        let m = marker(addr, "claude");
+        install(&cfg, &claude_hooks(addr), &m).unwrap();
+        install(&cfg, &claude_hooks(addr), &m).unwrap();
+        uninstall(&cfg, &m).unwrap();
+        assert_eq!(std::fs::read_to_string(bak_dir.join("settings.json.bak")).unwrap(), original);
+        assert!(!bak_dir.join("settings.json.tmp").exists());
         std::fs::remove_dir_all(dir).ok();
     }
 }

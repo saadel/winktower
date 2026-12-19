@@ -17,6 +17,12 @@ const BODY_CHARS: usize = 180;
 /// Push requests, questions and finished turns to the devices that want them. Call inside a
 /// tokio runtime.
 pub fn spawn(store: Arc<Store>, url: String) {
+    spawn_named(store, url, None);
+}
+
+/// Like [`spawn`], prefixing notification titles with `host` so multi-computer phones know where
+/// each notification came from.
+pub fn spawn_named(store: Arc<Store>, url: String, host: Option<String>) {
     let mut rx = store.subscribe();
     tokio::spawn(async move {
         loop {
@@ -25,14 +31,14 @@ pub fn spawn(store: Arc<Store>, url: String) {
                     let question = a.tool_label() == "question";
                     (
                         store.devices.push_targets(|n| if question { n.questions } else { n.requests }),
-                        format!("{} {}", a.agent.label(), a.headline()),
+                        title_with(host.as_deref(), &format!("{} {}", a.agent.label(), a.headline())),
                         a.summary,
                         json!({ "approval_id": a.id }),
                     )
                 }
                 Ok(TowerEvent::Finished(s)) => (
                     store.devices.push_targets(|n| n.finished),
-                    format!("{} finished in {}", s.agent.label(), s.project),
+                    title_with(host.as_deref(), &format!("{} finished in {}", s.agent.label(), s.project)),
                     s.last_message.unwrap_or_else(|| "Your turn.".into()),
                     json!({}),
                 ),
@@ -44,6 +50,23 @@ pub fn spawn(store: Arc<Store>, url: String) {
             }
         }
     });
+}
+
+/// Short name of this computer for notification titles (`TOWER_NAME` or `hostname`).
+pub fn host_label() -> Option<String> {
+    let raw = std::env::var("TOWER_NAME").ok().filter(|s| !s.trim().is_empty()).or_else(|| {
+        let out = std::process::Command::new("hostname").output().ok()?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    })?;
+    let name = raw.trim().split('.').next()?.trim();
+    (!name.is_empty()).then(|| name.chars().take(32).collect())
+}
+
+fn title_with(host: Option<&str>, base: &str) -> String {
+    match host.filter(|h| !h.is_empty()) {
+        Some(h) => format!("{h} · {base}"),
+        None => base.to_owned(),
+    }
 }
 
 /// One message per device. No action buttons: answering needs the app, unlocked.
@@ -98,5 +121,16 @@ async fn send(store: Arc<Store>, url: String, messages: Value, to: Vec<String>) 
             }
         }
         Err(e) => tracing::warn!("push failed: {e}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn title_includes_host_when_present() {
+        assert_eq!(title_with(None, "Claude Code wants Bash"), "Claude Code wants Bash");
+        assert_eq!(title_with(Some("vps"), "Claude Code wants Bash"), "vps · Claude Code wants Bash");
     }
 }

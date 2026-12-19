@@ -35,6 +35,13 @@ enum Cmd {
         #[arg(long, default_value = "")]
         name: String,
     },
+    /// List paired devices on the running daemon.
+    Devices,
+    /// Revoke a paired device by id.
+    Revoke {
+        /// Device UUID from `towerd devices`.
+        id: String,
+    },
     /// Print, install or remove the hook config for an agent.
     Hooks {
         agent: AgentArg,
@@ -54,6 +61,8 @@ enum AgentArg {
     /// Writes a plugin file; `--install`/`--uninstall` take the plugin path (default:
     /// `~/.config/opencode/plugins/agent-tower.js` when given as `default`).
     Opencode,
+    /// Writes the `agent-tower` entry into `~/.gemini/config/hooks.json`.
+    Antigravity,
 }
 
 #[tokio::main]
@@ -69,24 +78,40 @@ async fn main() -> anyhow::Result<()> {
     match cli.cmd.unwrap_or(Cmd::Serve { approval_timeout: 590 }) {
         Cmd::Serve { approval_timeout } => serve(&cli.addr, approval_timeout).await,
         Cmd::Pair { name } => pair(&cli.addr, &name),
+        Cmd::Devices => list_devices(&cli.addr),
+        Cmd::Revoke { id } => revoke_device(&cli.addr, &id),
         Cmd::Hooks { agent: AgentArg::Opencode, install: inst, uninstall } => {
+            let plugin = install::opencode_plugin(&cli.addr);
             let resolve = |p: std::path::PathBuf| {
                 if p.as_os_str() == "default" { install::opencode_plugin_path().unwrap_or(p) } else { p }
             };
             if let Some(path) = inst.map(resolve) {
-                install::set_file(&path, install::OPENCODE_PLUGIN, true)?;
+                install::set_file(&path, &plugin, true)?;
                 println!("installed opencode plugin at {}", path.display());
             } else if let Some(path) = uninstall.map(resolve) {
-                install::set_file(&path, install::OPENCODE_PLUGIN, false)?;
+                install::set_file(&path, &plugin, false)?;
                 println!("removed opencode plugin at {}", path.display());
             } else {
-                print!("{}", install::OPENCODE_PLUGIN);
+                print!("{plugin}");
+            }
+            Ok(())
+        }
+        Cmd::Hooks { agent: AgentArg::Antigravity, install: inst, uninstall } => {
+            let hooks = install::antigravity_hooks(&cli.addr);
+            if let Some(path) = inst {
+                install::set_entry(&path, "agent-tower", Some(&hooks))?;
+                println!("installed antigravity hooks into {}", path.display());
+            } else if let Some(path) = uninstall {
+                install::set_entry(&path, "agent-tower", None)?;
+                println!("removed antigravity hooks from {}", path.display());
+            } else {
+                println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "agent-tower": hooks }))?);
             }
             Ok(())
         }
         Cmd::Hooks { agent, install: inst, uninstall } => {
             let (hooks, slug) = match agent {
-                AgentArg::Opencode => unreachable!("handled above"),
+                AgentArg::Opencode | AgentArg::Antigravity => unreachable!("handled above"),
                 AgentArg::Claude => (install::claude_hooks(&cli.addr), "claude"),
                 AgentArg::Codex => (install::codex_hooks(&cli.addr), "codex"),
             };
@@ -138,14 +163,17 @@ async fn serve(addr: &str, approval_timeout: u64) -> anyhow::Result<()> {
     }
 }
 
-/// Asks the running daemon for a code. The token goes to curl on stdin, never in its arguments.
-fn pair(addr: &str, name: &str) -> anyhow::Result<()> {
+/// Call the running local daemon with the token passed on stdin, never in argv.
+fn api(addr: &str, method: &str, path: &str, body: Option<&str>) -> anyhow::Result<Vec<u8>> {
     let token = std::fs::read_to_string(tower_core::data_dir().join(tower_core::devices::LOCAL_TOKEN_FILE))
         .context("no API token yet: run `towerd serve` first")?;
-    let body = serde_json::json!({ "name": name }).to_string();
-    let mut curl = Command::new("curl")
-        .args(["-sSf", "-X", "POST", "-H", "Content-Type: application/json", "-H", "@-", "-d", &body])
-        .arg(format!("http://{addr}/api/pair/request"))
+    let mut cmd = Command::new("curl");
+    cmd.args(["-sSf", "-X", method, "-H", "@-"]);
+    if let Some(body) = body {
+        cmd.args(["-H", "Content-Type: application/json", "-d", body]);
+    }
+    let mut curl = cmd
+        .arg(format!("http://{addr}{path}"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -153,13 +181,43 @@ fn pair(addr: &str, name: &str) -> anyhow::Result<()> {
     writeln!(curl.stdin.take().context("curl stdin")?, "Authorization: Bearer {}", token.trim())?;
     let out = curl.wait_with_output()?;
     anyhow::ensure!(out.status.success(), "the daemon didn't answer at {addr}: is `towerd serve` running?");
-    let reply: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+    Ok(out.stdout)
+}
+
+fn list_devices(addr: &str) -> anyhow::Result<()> {
+    let out = api(addr, "GET", "/api/devices", None)?;
+    let devices: Vec<serde_json::Value> = serde_json::from_slice(&out)?;
+    if devices.is_empty() {
+        println!("No paired devices.");
+        return Ok(());
+    }
+    for d in devices {
+        let id = d["id"].as_str().unwrap_or("?");
+        let name = d["name"].as_str().unwrap_or("?");
+        let status = if d["revoked"] == true { "revoked" } else { "active" };
+        let seen = d["last_seen_at"].as_str().unwrap_or("never");
+        println!("{id}  {status:7}  {name}  (last seen: {seen})");
+    }
+    Ok(())
+}
+
+fn revoke_device(addr: &str, id: &str) -> anyhow::Result<()> {
+    api(addr, "DELETE", &format!("/api/devices/{id}"), None)?;
+    println!("revoked {id}");
+    Ok(())
+}
+
+/// Asks the running daemon for a code. The token goes to curl on stdin, never in its arguments.
+fn pair(addr: &str, name: &str) -> anyhow::Result<()> {
+    let body = serde_json::json!({ "name": name }).to_string();
+    let out = api(addr, "POST", "/api/pair/request", Some(&body))?;
+    let reply: serde_json::Value = serde_json::from_slice(&out)?;
     let code = reply["pairing_code"].as_str().context("no pairing code in the reply")?;
 
     use tower_core::tailnet::{self, Tailnet};
-    let url = match tailnet::check() {
+    let url = match tailnet::check_addr(addr) {
         Tailnet::Ready { url } => url,
-        Tailnet::Unshared => anyhow::bail!("let your tailnet reach Winktower first:\n  sudo tailscale serve --bg http://{}", tower_core::DEFAULT_ADDR),
+        Tailnet::Unshared => anyhow::bail!("let your tailnet reach Winktower first:\n  sudo tailscale serve --bg http://{addr}"),
         Tailnet::Public => anyhow::bail!("Tailscale Funnel puts Winktower on the internet: turn it off (`tailscale funnel reset`)"),
         Tailnet::Taken => anyhow::bail!("`tailscale serve` already shows something else at this computer's address"),
         other => anyhow::bail!("phones reach this computer through Tailscale, which is {other:?}"),

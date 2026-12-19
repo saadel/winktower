@@ -39,23 +39,32 @@ fn cli() -> Option<&'static str> {
         .find(|p| Path::new(p).exists())
 }
 
-/// Ask Tailscale. Can take seconds.
+/// Ask Tailscale about [`crate::DEFAULT_ADDR`]. Can take seconds.
 pub fn check() -> Tailnet {
+    check_addr(crate::DEFAULT_ADDR)
+}
+
+/// Ask Tailscale about `addr`. Can take seconds.
+pub fn check_addr(addr: &str) -> Tailnet {
     let Some(cli) = cli() else { return Tailnet::Missing };
     let json = |args: &[&str]| -> Value {
         Command::new(cli).args(args).output().ok().and_then(|o| serde_json::from_slice(&o.stdout).ok()).unwrap_or_default()
     };
-    read(&json(&["status", "--json"]), &json(&["serve", "status", "--json"]))
+    read(&json(&["status", "--json"]), &json(&["serve", "status", "--json"]), addr)
 }
 
-fn read(status: &Value, serve: &Value) -> Tailnet {
+fn read(status: &Value, serve: &Value, addr: &str) -> Tailnet {
     match status["BackendState"].as_str() {
         Some("Running") => {}
         Some("NeedsLogin" | "NeedsMachineAuth") => return Tailnet::SignedOut,
         _ => return Tailnet::Off,
     }
     let web = serve["Web"].as_object();
-    let root = |site: &Value| site["Handlers"]["/"]["Proxy"].as_str().unwrap_or_default().contains(crate::DEFAULT_ADDR);
+    let target = format!("http://{addr}");
+    let root = |site: &Value| {
+        let proxy = site["Handlers"]["/"]["Proxy"].as_str().unwrap_or_default().trim_end_matches('/');
+        proxy == target
+    };
     if let Some((host, _)) = web.into_iter().flatten().find(|(_, site)| root(site)) {
         if serve["AllowFunnel"][host.as_str()] == true {
             return Tailnet::Public;
@@ -133,17 +142,18 @@ mod tests {
         let site = |proxy: &str| json!({ "TCP": { "443": { "HTTPS": true } }, "Web": { "mac.tail1.ts.net:443": { "Handlers": { "/": { "Proxy": proxy } } } } });
         let ours = site("http://127.0.0.1:47821");
 
-        assert_eq!(read(&json!({ "BackendState": "Stopped" }), &ours), Tailnet::Off);
-        assert_eq!(read(&Value::Null, &Value::Null), Tailnet::Off);
-        assert_eq!(read(&json!({ "BackendState": "NeedsLogin" }), &Value::Null), Tailnet::SignedOut);
-        assert_eq!(read(&on, &json!({})), Tailnet::Unshared);
-        assert_eq!(read(&on, &ours), Tailnet::Ready { url: "https://mac.tail1.ts.net".into() });
-        assert_eq!(read(&on, &site("http://127.0.0.1:3000")), Tailnet::Taken);
-        assert_eq!(read(&on, &json!({ "TCP": { "443": { "TCPForward": "127.0.0.1:47821" } } })), Tailnet::Taken);
+        assert_eq!(read(&json!({ "BackendState": "Stopped" }), &ours, "127.0.0.1:47821"), Tailnet::Off);
+        assert_eq!(read(&Value::Null, &Value::Null, "127.0.0.1:47821"), Tailnet::Off);
+        assert_eq!(read(&json!({ "BackendState": "NeedsLogin" }), &Value::Null, "127.0.0.1:47821"), Tailnet::SignedOut);
+        assert_eq!(read(&on, &json!({}), "127.0.0.1:47821"), Tailnet::Unshared);
+        assert_eq!(read(&on, &ours, "127.0.0.1:47821"), Tailnet::Ready { url: "https://mac.tail1.ts.net".into() });
+        assert_eq!(read(&on, &site("http://127.0.0.1:478210"), "127.0.0.1:47821"), Tailnet::Taken);
+        assert_eq!(read(&on, &site("http://127.0.0.1:3000"), "127.0.0.1:47821"), Tailnet::Taken);
+        assert_eq!(read(&on, &json!({ "TCP": { "443": { "TCPForward": "127.0.0.1:47821" } } }), "127.0.0.1:47821"), Tailnet::Taken);
 
         let mut public = ours;
         public["AllowFunnel"] = json!({ "mac.tail1.ts.net:443": true });
-        assert_eq!(read(&on, &public), Tailnet::Public);
+        assert_eq!(read(&on, &public, "127.0.0.1:47821"), Tailnet::Public);
     }
 
     #[test]

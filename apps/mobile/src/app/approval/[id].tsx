@@ -30,7 +30,8 @@ function ApprovalScreen({ id }: { id: string }) {
   const left = useRef(false);
 
   const approval = snapshot?.approvals.find((a) => a.id === id);
-  const gone = !!snapshot && !approval;
+  // Wait for every paired computer to answer before calling a request gone.
+  const gone = towers.length > 0 && towers.every((t) => t.snapshot || t.error) && !approval;
 
   const leave = (notice?: string) => {
     if (left.current) return;

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use chrono::{Duration, Utc};
@@ -24,6 +24,7 @@ struct Pending {
 struct Inner {
     sessions: HashMap<String, Session>,
     pending: HashMap<Uuid, Pending>,
+    muted: HashSet<Agent>,
     /// Newest first.
     history: Arc<Vec<HistoryEntry>>,
 }
@@ -187,7 +188,7 @@ impl Store {
             agent: ev.agent,
             project: project_name(ev.cwd.as_deref()),
             tool_name: tool.clone(),
-            summary: summary.clone(),
+            summary: visible(summary),
             tool_input: input.clone(),
             created_at: Utc::now(),
             suggestions: suggestions.clone(),
@@ -252,6 +253,26 @@ impl Store {
         sent
     }
 
+    /// Enable or mute an agent's hooks. Muting also withdraws its pending approvals.
+    pub fn set_agent_enabled(&self, agent: Agent, enabled: bool) {
+        let mut inner = self.inner.lock().unwrap();
+        if enabled {
+            inner.muted.remove(&agent);
+            return;
+        }
+        inner.muted.insert(agent);
+        for p in inner.pending.values_mut().filter(|p| p.approval.agent == agent) {
+            p.outcome.get_or_insert(Outcome::Withdrawn);
+            if let Some(reply) = p.reply.take() {
+                let _ = reply.send(Decision::Ask);
+            }
+        }
+    }
+
+    pub fn is_agent_enabled(&self, agent: Agent) -> bool {
+        !self.inner.lock().unwrap().muted.contains(&agent)
+    }
+
     /// Record that nobody answered in time (the server then hands it back to the agent).
     pub fn mark_timed_out(&self, id: Uuid) {
         let mut inner = self.inner.lock().unwrap();
@@ -308,6 +329,26 @@ mod tests {
     }
 
     #[test]
+    fn open_approval_escapes_bidi_and_control_chars_in_summary() {
+        let store = Store::new();
+        let ask = HookEvent {
+            agent: Agent::OpenCode,
+            session_id: "s".into(),
+            cwd: None,
+            kind: HookKind::PermissionRequest {
+                tool: "shell".into(),
+                input: serde_json::Value::Null,
+                summary: "ls \u{202e}txt\rrm".into(),
+                suggestions: Vec::new(),
+            },
+        };
+        let (id, _rx) = store.open_approval(&ask).unwrap();
+        let summary = &store.snapshot().approvals[0].summary;
+        assert_eq!(summary, "ls \\u{202e}txt\\u{d}rm");
+        store.close_approval(id);
+    }
+
+    #[test]
     fn answered_in_the_agent_withdraws_the_card() {
         let store = Store::new();
         let ask = ev(HookKind::PermissionRequest {
@@ -322,5 +363,28 @@ mod tests {
         assert_eq!(rx.try_recv().unwrap(), Decision::Ask);
         store.close_approval(id);
         assert_eq!(store.snapshot().history[0].outcome, Outcome::Withdrawn);
+    }
+
+    #[test]
+    fn muting_an_agent_withdraws_only_its_pending_approvals() {
+        let store = Store::new();
+        let req = || HookKind::PermissionRequest {
+            tool: "run_command".into(), input: serde_json::Value::Null, summary: "ls".into(), suggestions: Vec::new(),
+        };
+        let (agy_id, mut agy_rx) = store.open_approval(&HookEvent { agent: Agent::Antigravity, session_id: "a".into(), cwd: None, kind: req() }).unwrap();
+        let (_claude_id, mut claude_rx) = store.open_approval(&HookEvent { agent: Agent::ClaudeCode, session_id: "c".into(), cwd: None, kind: req() }).unwrap();
+
+        assert!(store.is_agent_enabled(Agent::Antigravity));
+        store.set_agent_enabled(Agent::Antigravity, false);
+        assert!(!store.is_agent_enabled(Agent::Antigravity));
+        assert!(store.is_agent_enabled(Agent::ClaudeCode));
+        assert_eq!(agy_rx.try_recv().unwrap(), Decision::Ask);
+        assert!(claude_rx.try_recv().is_err());
+
+        store.close_approval(agy_id);
+        assert_eq!(store.snapshot().history[0].outcome, Outcome::Withdrawn);
+
+        store.set_agent_enabled(Agent::Antigravity, true);
+        assert!(store.is_agent_enabled(Agent::Antigravity));
     }
 }

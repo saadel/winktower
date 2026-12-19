@@ -39,16 +39,23 @@ export default function Settings() {
 
   const choose = (next: Notify) => {
     setNews(next);
-    setNotify(next).catch((e: Error) => {
-      setNews(news);
-      Alert.alert('Not saved', e.message);
-    });
+    setNotify(next).then(
+      (missed) => {
+        if (missed.length) Alert.alert('Saved with gaps', `Couldn’t reach ${missed.join(', ')}. Change it again when it’s awake.`);
+      },
+      (e: Error) => {
+        setNews(news);
+        Alert.alert('Not saved', e.message);
+      },
+    );
   };
 
   const forget = async (tower: Creds) => {
     const told = await unpair(tower);
-    if (!told) Alert.alert('Unpaired here only', `${towerName(tower.baseUrl)} could not be reached. Revoke this phone in Winktower’s Settings → Devices there, or with towerd.`);
-    router.dismissTo('/');
+    if (!told) Alert.alert('Unpaired here only', `${towerName(tower.baseUrl)} could not be reached. Revoke this phone in Winktower’s Settings → Devices there, or with towerd revoke.`);
+    const left = await getTowers();
+    if (left.length) setTowers(left);
+    else router.dismissTo('/');
   };
 
   const askForget = (tower: Creds) =>

@@ -218,8 +218,11 @@ export async function getNotify(): Promise<Notify | undefined> {
   return undefined;
 }
 
-export async function setNotify(notify: Notify): Promise<void> {
-  await Promise.all((await getTowers()).map((t) => request(t, `/api/devices/${t.deviceId}/notify`, 'POST', notify)));
+/** Tells every computer. Returns the names of those that couldn't be told. */
+export async function setNotify(notify: Notify): Promise<string[]> {
+  const all = await getTowers();
+  const sent = await Promise.allSettled(all.map((t) => request(t, `/api/devices/${t.deviceId}/notify`, 'POST', notify)));
+  return all.filter((_, i) => sent[i].status === 'rejected').map((t) => towerName(t.baseUrl));
 }
 
 // The tower sends a keep-alive every 5 s; silence this long means the connection is dead.

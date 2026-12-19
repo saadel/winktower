@@ -25,8 +25,7 @@ and the same `tailscale serve` line done there, `towerd pair` prints a code and 
 One phone can pair with several computers, say your Mac and a VPS. It shows every one's requests
 and sessions together, each labelled with its computer's name. Settings unpairs them one by one.
 
-To list or revoke devices on a headless machine (the token lives in `~/.local/share/agent-tower` on
-Linux):
+To list or revoke devices on a headless machine, run `towerd devices` or `towerd revoke <id>`. (With curl, the token lives in `~/.local/share/agent-tower` on Linux:)
 
 ```bash
 AUTH="Authorization: Bearer $(cat ~/Library/Application\ Support/Agent\ Tower/api-token)"
