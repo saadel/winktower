@@ -38,8 +38,30 @@ jobs:
           name: app
           path: app.tar.gz
           retention-days: 1
+  towerd:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            arch: x86_64
+          - os: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - run: |
+          cargo build --release --locked -p towerd
+          tar -czf "towerd-linux-${{ matrix.arch }}.tar.gz" -C target/release towerd -C ../.. LICENSE
+      - uses: actions/upload-artifact@v7
+        with:
+          name: towerd-${{ matrix.arch }}
+          path: towerd-linux-${{ matrix.arch }}.tar.gz
+          retention-days: 1
   release:
-    needs: build
+    needs: [build, towerd]
     runs-on: macos-latest
     permissions:
       contents: write
@@ -55,6 +77,12 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: app
+      - uses: actions/download-artifact@v8
+        with:
+          name: towerd-x86_64
+      - uses: actions/download-artifact@v8
+        with:
+          name: towerd-arm64
       - run: |
           mkdir -p apps/bar/target/release
           tar -xzf app.tar.gz -C apps/bar/target/release
@@ -89,8 +117,11 @@ jobs:
           shasum -a 256 "$FILE"
       - uses: actions/attest-build-provenance@v4
         with:
-          subject-path: ${{ env.FILE }}
-      - run: gh release create "$TAG" "$FILE" --verify-tag --title "Winktower $TAG" --notes "Mac app for Apple silicon. Install it with Homebrew, see the README."
+          subject-path: |
+            ${{ env.FILE }}
+            towerd-linux-x86_64.tar.gz
+            towerd-linux-arm64.tar.gz
+      - run: gh release create "$TAG" "$FILE" towerd-linux-x86_64.tar.gz towerd-linux-arm64.tar.gz --verify-tag --title "Winktower $TAG" --notes "Mac app (Apple silicon, notarized) and Linux \`towerd\` binaries (x86_64, arm64). Install with Homebrew or see the README."
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

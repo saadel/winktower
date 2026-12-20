@@ -60,6 +60,19 @@ saves a `.bak` copy; **Disconnect** removes them. To uninstall, disconnect, run
 Phone app: [join the iPhone beta on TestFlight](https://testflight.apple.com/join/YQkqdFyn), or [build it yourself](apps/mobile/README.md)
 (Android is untested). No Mac yet? It has sample requests to try.
 
+### Server / VPS (Linux)
+
+Run `towerd` without a window, using prebuilt binaries from [Releases](https://github.com/saadel/winktower/releases)
+(`towerd-linux-x86_64.tar.gz` / `towerd-linux-arm64.tar.gz`, starting with `v0.1.4`) or Cargo:
+
+```bash
+cargo install --git https://github.com/saadel/winktower towerd
+tailscale serve --bg http://127.0.0.1:47821
+towerd serve &
+towerd hooks claude --install ~/.claude/settings.json
+towerd pair --name vps
+```
+
 | Keys | |
 |---|---|
 | ⌘⇧Y | Open or close the panel, from anywhere (change it in Settings → Shortcuts) |
