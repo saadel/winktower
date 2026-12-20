@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Alert, ScrollView, Switch, Text, View } from 'react-native';
 
-import { getCreds, getNotify, isSample, Notify, setNotify, unpair } from '../api';
+import { Creds, getNotify, getTowers, isSample, Notify, setNotify, towerName, unpair } from '../api';
 import { gateEnabled, setGate } from '../gate';
 import { registerPush } from '../push';
 import { Button, Group, styles, useColors } from '../ui';
@@ -28,33 +28,40 @@ export default function Settings() {
   const [gate, setGateState] = useState(true);
   const [push, setPush] = useState('Checking…');
   const [news, setNews] = useState<Notify>();
-  const [mac, setMac] = useState('');
+  const [towers, setTowers] = useState<Creds[]>([]);
 
   useEffect(() => {
     gateEnabled().then(setGateState);
-    getCreds().then((creds) => setMac(isSample() ? 'Sample requests' : creds?.baseUrl.replace('https://', '') ?? 'Not paired'));
+    getTowers().then(setTowers);
     registerPush().then(setPush);
     getNotify().then(setNews, () => {});
   }, []);
 
   const choose = (next: Notify) => {
     setNews(next);
-    setNotify(next).catch((e: Error) => {
-      setNews(news);
-      Alert.alert('Not saved', e.message);
-    });
+    setNotify(next).then(
+      (missed) => {
+        if (missed.length) Alert.alert('Saved with gaps', `Couldn’t reach ${missed.join(', ')}. Change it again when it’s awake.`);
+      },
+      (e: Error) => {
+        setNews(news);
+        Alert.alert('Not saved', e.message);
+      },
+    );
   };
 
-  const forget = async () => {
-    const told = await unpair();
-    if (!told) Alert.alert('Unpaired here only', 'Your Mac could not be reached. Revoke this phone in Settings → Devices there.');
-    router.dismissTo('/');
+  const forget = async (tower: Creds) => {
+    const told = await unpair(tower);
+    if (!told) Alert.alert('Unpaired here only', `${towerName(tower.baseUrl)} could not be reached. Revoke this phone in Winktower’s Settings → Devices there, or with towerd revoke.`);
+    const left = await getTowers();
+    if (left.length) setTowers(left);
+    else router.dismissTo('/');
   };
 
-  const askForget = () =>
-    Alert.alert('Unpair this phone?', 'It will no longer see or answer requests.', [
+  const askForget = (tower: Creds) =>
+    Alert.alert(`Unpair from ${towerName(tower.baseUrl)}?`, 'This phone will no longer see or answer its requests.', [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Unpair', style: 'destructive', onPress: forget },
+      { text: 'Unpair', style: 'destructive', onPress: () => forget(tower) },
     ]);
   return (
     <ScrollView contentContainerStyle={styles.screen} contentInsetAdjustmentBehavior="automatic">
@@ -66,10 +73,20 @@ export default function Settings() {
           <Toggle key={key} label={label} value={news?.[key] ?? true} disabled={!news} onChange={(on) => news && choose({ ...news, [key]: on })} />
         ))}
       </Group>
-      <Group title="Paired with">
-        <View style={styles.row}><Text selectable style={[styles.body, { color: c.text }]}>{mac}</Text></View>
-        <Button quiet label={isSample() ? 'Leave the samples' : 'Unpair this phone'} textColor={c.red} onPress={isSample() ? forget : askForget} />
-      </Group>
+      {isSample() ? (
+        <Group title="Paired with">
+          <View style={styles.row}><Text style={[styles.body, { color: c.text }]}>Sample requests</Text></View>
+          <Button quiet label="Leave the samples" textColor={c.red} onPress={() => forget(towers[0])} />
+        </Group>
+      ) : (
+        towers.map((t) => (
+          <Group key={t.baseUrl} title={towerName(t.baseUrl)}>
+            <View style={styles.row}><Text selectable style={[styles.body, { color: c.text }]}>{t.baseUrl.replace('https://', '')}</Text></View>
+            <Button quiet label="Unpair" textColor={c.red} onPress={() => askForget(t)} />
+          </Group>
+        ))
+      )}
+      {!isSample() && <Button quiet label="Pair another computer" textColor={c.blue} onPress={() => router.push('/pair')} />}
     </ScrollView>
   );
 }

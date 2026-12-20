@@ -96,7 +96,7 @@ pub fn router(store: Arc<Store>, cfg: Config) -> Router {
 pub async fn serve(store: Arc<Store>, cfg: Config) -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(cfg.addr).await?;
     tracing::info!("winktower listening on http://{}", cfg.addr);
-    push::spawn(store.clone(), cfg.push_url.clone());
+    push::spawn_named(store.clone(), cfg.push_url.clone(), push::host_label());
     axum::serve(listener, router(store, cfg)).await?;
     Ok(())
 }
@@ -278,6 +278,9 @@ async fn hook(
     let adapter = adapters::for_agent(agent);
     // "Hand back" for every early exit: an empty body blocks the action in Cursor.
     let hand_back = || Json(adapter.render_decision(&Decision::Ask));
+    if !app.store.is_agent_enabled(agent) {
+        return hand_back();
+    }
     let Some(ev) = adapter.parse(&raw) else {
         tracing::debug!(?raw, "unrecognized hook payload");
         return hand_back();
@@ -748,5 +751,24 @@ mod tests {
         // No token loaded: refused, not open.
         let unset = router(Store::new(), Config::default());
         assert_eq!(status(&unset, local("GET", "/api/state", json!(null))).await, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn muted_agent_hooks_hand_back_without_opening_approvals() {
+        let store = new_store();
+        store.set_agent_enabled(Agent::Antigravity, false);
+        let app = router(store.clone(), Config::default());
+        let raw = json!({
+            "hookEventName": "PreToolUse",
+            "conversationId": "ec33",
+            "cwd": "/w",
+            "toolCall": { "id": "t1", "name": "run_command", "args": { "CommandLine": "npm test" } },
+        });
+        let resp = app.oneshot(req("POST", "/hooks/antigravity", raw)).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = resp.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({ "decision": "allow" }));
+        assert!(store.snapshot().approvals.is_empty());
+        assert!(store.snapshot().sessions.is_empty());
     }
 }

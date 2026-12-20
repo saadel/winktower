@@ -2,7 +2,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Platform, ScrollView, Text, TextInput } from 'react-native';
 
-import { ApiError, getCreds, isSample, pair, startSample } from '../api';
+import { ApiError, getTowers, isSample, pair, startSample, towerName } from '../api';
 import { Button, Group, Scene, styles, useColors } from '../ui';
 
 /** The Mac shows the code as "028 247". */
@@ -15,7 +15,8 @@ export default function Pair() {
   const [url, setUrl] = useState(link.url ?? '');
   const [code, setCode] = useState(digits(link.code ?? ''));
   const [name, setName] = useState(Platform.OS === 'ios' ? 'iPhone' : 'Android phone');
-  const [current, setCurrent] = useState<string | null>();
+  /** Names of the computers already paired; `undefined` while loading. */
+  const [current, setCurrent] = useState<string[]>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -28,7 +29,7 @@ export default function Pair() {
   }
 
   useEffect(() => {
-    getCreds().then((creds) => setCurrent(isSample() ? null : (creds?.baseUrl ?? null)));
+    getTowers().then((all) => setCurrent(isSample() ? [] : all.map((t) => towerName(t.baseUrl))));
   }, []);
 
   const submit = async () => {
@@ -38,7 +39,7 @@ export default function Pair() {
       await pair(url, code, name);
       router.dismissTo('/');
     } catch (e) {
-      setError(e instanceof ApiError && e.status === 401 ? 'Wrong or expired code. Get a new one on your Mac.' : e instanceof ApiError || /ts\.net/.test((e as Error).message) ? (e as Error).message : 'Can’t reach that address. Is Tailscale on, here and on your Mac?');
+      setError(e instanceof ApiError && e.status === 401 ? 'Wrong or expired code. Get a new one.' : e instanceof ApiError || /ts\.net/.test((e as Error).message) ? (e as Error).message : 'Can’t reach that address. Is Tailscale on, here and on that computer?');
     } finally {
       setBusy(false);
     }
@@ -49,20 +50,20 @@ export default function Pair() {
   const input = [styles.input, { color: c.text }];
   return (
     <ScrollView contentContainerStyle={styles.screen} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentInsetAdjustmentBehavior="automatic">
-      <Scene mood="watching" title="Let’s find your Mac" detail="In Winktower on your Mac, open Settings → Devices and press “Pair a phone”. Scan the code with this phone’s camera, or type it here." />
+      <Scene mood="watching" title="Let’s find your computer" detail="On a Mac, open Winktower’s Settings → Devices and press “Pair a phone”. On a server, run towerd pair. Scan the code with this phone’s camera, or type it here." />
       <Group title="Code" footer="Works once, for 5 minutes.">
         <TextInput accessibilityLabel="Pairing code" style={[input, styles.mono, { fontSize: 28, lineHeight: 36, letterSpacing: 6, textAlign: 'center' }]} value={code} onChangeText={(t) => setCode(digits(t))} placeholder="000000" placeholderTextColor={c.border} keyboardType="number-pad" textContentType="oneTimeCode" autoComplete="one-time-code" />
       </Group>
-      <Group title="Mac address" footer="Both devices need Tailscale, signed in to the same account.">
-        <TextInput accessibilityLabel="Mac address" style={input} value={url} onChangeText={setUrl} placeholder="https://your-mac.tailnet.ts.net" placeholderTextColor={c.dim} autoCapitalize="none" autoCorrect={false} keyboardType="url" />
+      <Group title="Address" footer="Both devices need Tailscale, signed in to the same account.">
+        <TextInput accessibilityLabel="Computer address" style={input} value={url} onChangeText={setUrl} placeholder="https://your-computer.tailnet.ts.net" placeholderTextColor={c.dim} autoCapitalize="none" autoCorrect={false} keyboardType="url" />
       </Group>
       <Group title="Name of this phone">
         <TextInput accessibilityLabel="Name for this phone" style={input} value={name} onChangeText={setName} maxLength={40} />
       </Group>
-      {current && <Text style={[styles.small, styles.caption, { color: c.amber }]}>This phone is paired with {current}. Pairing again replaces that.</Text>}
+      {!!current?.length && <Text style={[styles.small, styles.caption, { color: c.dim }]}>Already paired with {current.join(', ')}. This adds another; the same address again replaces it.</Text>}
       {!!error && <Text accessibilityLiveRegion="polite" style={[styles.caption, { fontSize: 15, color: c.red }]}>{error}</Text>}
       <Button label={busy ? 'Pairing…' : 'Pair'} color={c.green} textColor={c.onGreen} onPress={submit} disabled={busy || !url || code.length !== 6} />
-      {current === null && <Button quiet label="Try it with sample requests" textColor={c.blue} disabled={busy} onPress={trySample} />}
+      {current?.length === 0 && <Button quiet label="Try it with sample requests" textColor={c.blue} disabled={busy} onPress={trySample} />}
     </ScrollView>
   );
 }
