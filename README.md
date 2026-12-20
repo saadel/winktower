@@ -24,7 +24,8 @@ analytics.
 - Allow, deny with a reason, answer questions and approve plans
 - Open Claude Code threads in Claude desktop
 - Answer from your phone over your own [Tailscale](https://tailscale.com) network, with an optional
-  Face ID lock
+  Face ID lock; pair one phone with several computers (your Mac plus headless servers/VPS via
+  `towerd`, [setup](apps/mobile/README.md#set-up))
 - If Winktower isn't running, agents ask in their own window as usual
 
 | Agent | Requests | Questions and plans | Working and finished |
@@ -49,7 +50,7 @@ winktower
 ```
 
 Needs an Apple silicon Mac with macOS 13 or later. The app is
-[built on GitHub](.github/workflows/release.yml) from this code; it isn't notarized by Apple yet. To
+[built, signed and notarized on GitHub](.github/workflows/release.yml) from this code. To
 build it yourself: clone this, install [Rust](https://rustup.rs) and run `scripts/bundle-mac.sh`.
 
 Then **Connect** your agents in Settings → Agents. This adds hooks to each agent's settings and
