@@ -557,7 +557,7 @@ fn agents(s: &Bar, p: &Palette) -> El {
                 t => (format!("Connected · last heard from {t} ago"), p.green),
             },
             None if h.installed => ("Connected".into(), p.green),
-            _ if agent == Agent::Antigravity => ("Asks here about every command and edit".into(), p.dim),
+            _ if agent == Agent::Antigravity => ("Asks here about every command and edit (overrides Turbo)".into(), p.dim),
             _ => ("Not connected".into(), p.dim),
         };
         let action = if h.installed {

@@ -18,7 +18,7 @@ body:
     id: version
     attributes:
       label: Winktower version and agent version
-      placeholder: "Winktower 0.1.2, Claude Code 2.x"
+      placeholder: "Winktower 0.1.4, Claude Code 2.x"
   - type: input
     id: os
     attributes:
