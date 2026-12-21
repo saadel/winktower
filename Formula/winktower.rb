@@ -2,8 +2,8 @@ class Winktower < Formula
   desc "Answer your coding agents from the menu bar or your phone"
   homepage "https://github.com/saadel/winktower"
   # Built from the tag on GitHub: .github/workflows/release.yml
-  url "https://github.com/saadel/winktower/releases/download/v0.1.5/Winktower-arm64.tar.gz"
-  sha256 "7c1ec1257c3866d5c491530dbca227fbd664f474a5e3a4a7b0331cd6cbc29a16"
+  url "https://github.com/saadel/winktower/releases/download/v0.1.6/Winktower-arm64.tar.gz"
+  sha256 "321933ec3ba67a04c96b14f7cc0ccfc7cf968f3ea2a5c7454557590a3faf7a91"
   license "MIT"
 
   depends_on arch: :arm64
