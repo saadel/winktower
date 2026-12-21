@@ -62,9 +62,18 @@ const LOGO: Record<Agent, number> = {
   hermes: require('../assets/agents/hermes.png'),
 };
 
-/** Next to the agent's name, so it isn't read out. */
+/** Next to the agent's name, so it isn't read out. Hermes keeps black ink on a white badge. */
 export function Logo({ agent, size = 24 }: { agent: Agent; size?: number }) {
-  return <Image accessible={false} source={LOGO[agent]} tintColor={useColors().text} style={{ width: size, height: size }} />;
+  const c = useColors();
+  if (agent === 'hermes') {
+    const inner = size * 0.84;
+    return (
+      <View style={{ width: size, height: size, borderRadius: size * 0.22, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' }}>
+        <Image accessible={false} source={LOGO[agent]} tintColor="#000000" style={{ width: inner, height: inner }} />
+      </View>
+    );
+  }
+  return <Image accessible={false} source={LOGO[agent]} tintColor={c.text} style={{ width: size, height: size }} />;
 }
 
 /** The robot under its night sky, saying how things are. Runs on from the header.

@@ -1,10 +1,24 @@
 //! Line icons (16 pt grid, 1.25 pt strokes) drawn for Winktower.
 
-use rune::Icon;
+use rune::{Color, El, Icon, el, icon};
 use tower_core::Agent;
 
 const fn i(name: &'static str, body: &'static str) -> Icon {
     Icon { name, view: 16.0, body }
+}
+
+/// Each agent's own logo, drawn inside a rounded white badge for Hermes so its portrait reads
+/// right on dark backgrounds.
+pub fn logo_el(agent: Agent, size: f32, color: Color) -> El {
+    if agent == Agent::Hermes {
+        return el()
+            .size(size, size)
+            .radius(size * 0.22)
+            .fill(Color::WHITE)
+            .center()
+            .child(icon(logo(agent), size * 0.84).color(Color::BLACK));
+    }
+    icon(logo(agent), size).color(color)
 }
 
 /// Each agent's own logo (one colour, from lobehub/lobe-icons, MIT: `assets/agents/LICENSE`).

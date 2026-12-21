@@ -430,7 +430,7 @@ fn approval_card(s: &Bar, a: &Approval, first: bool, p: &Palette) -> El {
         .fill(p.card).border(1.0, p.border)
         .transition(Transition::offset(0.0, -6.0).combined(Transition::opacity()))
         .child(row().h(META_H).gap(6.0).center_y()
-            .child(icon(icons::logo(a.agent), 13.0).color(p.amber))
+            .child(icons::logo_el(a.agent, 13.0, p.amber))
             .child(text(a.project.clone()).font(type_::LABEL).color(p.text))
             .child(text(format!("{agent} {}", a.headline())).font(type_::LABEL).color(p.dim).truncate())
             .child(spacer())
@@ -524,7 +524,7 @@ fn session_row(s: &Session, p: &Palette) -> El {
     let row = row().key(format!("session-{}", s.key)).w_full().h(session_h(s)).px(8.0).gap(10.0).center_y().radius(8.0)
         .hover_fill(p.hover)
         .label(s.cwd.clone().unwrap_or_default())
-        .child(icon(icons::logo(s.agent), 18.0).color(color))
+        .child(icons::logo_el(s.agent, 18.0, color))
         .child(words)
         .child(text(ago(s.updated_at)).font(type_::LABEL).color(p.dim).shrink_by(0.0));
     let Some(url) = claude_link(&s.key) else { return row };

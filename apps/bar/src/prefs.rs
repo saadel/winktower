@@ -571,7 +571,7 @@ fn agents(s: &Bar, p: &Palette) -> El {
         };
         let mut card = col().w_full().px(14.0).py(12.0).gap(6.0).radius(10.0).fill(p.card).border(1.0, p.border)
             .child(row().w_full().gap(14.0).center_y()
-                .child(icon(icons::logo(agent), 24.0).color(p.text))
+                .child(icons::logo_el(agent, 24.0, p.text))
                 .child(col().grow(1.0).min_w(0.0).gap(2.0)
                     .child(text(h.agent.label()).font(type_::TITLE).color(p.text))
                     .child(text(status).font(type_::LABEL).color(color).w_full().truncate_middle()))
