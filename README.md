@@ -34,6 +34,7 @@ analytics.
 | Codex | Yes, once you trust the hooks | No | Yes |
 | OpenCode | Yes | No | Yes |
 | Antigravity | Yes | No | No |
+| Hermes | Yes | No | Yes |
 
 More agents are on the way.
 

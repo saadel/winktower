@@ -205,6 +205,52 @@ pub fn update_opencode_plugin() -> anyhow::Result<()> {
     }
 }
 
+/// The Hermes plugin manifest and Python entrypoint, written into `~/.hermes/plugins/agent-tower/`.
+pub const HERMES_PLUGIN_YAML: &str = include_str!("../assets/hermes-plugin.yaml");
+pub const HERMES_PLUGIN_PY: &str = include_str!("../assets/hermes-plugin.py");
+
+/// The Hermes plugin Python entrypoint pointed at `addr`.
+pub fn hermes_plugin(addr: &str) -> String {
+    HERMES_PLUGIN_PY.replace(crate::DEFAULT_ADDR, addr)
+}
+
+/// Where Hermes loads user plugins from (`$HERMES_HOME/plugins`, default `~/.hermes/plugins`).
+pub fn hermes_plugin_dir() -> Option<std::path::PathBuf> {
+    let home = std::env::var_os("HERMES_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".hermes")))?;
+    Some(home.join("plugins/agent-tower"))
+}
+
+/// Install (or remove) the Hermes plugin folder (`plugin.yaml` + `__init__.py`).
+/// When targeting the default plugin dir, also enables/disables it via `hermes plugins`
+/// since Hermes plugins are opt-in and hot-reload into the running gateway.
+pub fn set_hermes_plugin(dir: &Path, addr: &str, on: bool) -> anyhow::Result<()> {
+    let yaml = dir.join("plugin.yaml");
+    let py = dir.join("__init__.py");
+    let is_default = hermes_plugin_dir().as_deref() == Some(dir);
+    if !on && is_default {
+        run_hermes_plugins(&["disable", "agent-tower"]);
+    }
+    set_file(&yaml, HERMES_PLUGIN_YAML, on)?;
+    set_file(&py, &hermes_plugin(addr), on)?;
+    if on && is_default {
+        run_hermes_plugins(&["enable", "agent-tower"]);
+    }
+    if !on {
+        let _ = std::fs::remove_dir(dir);
+    }
+    Ok(())
+}
+
+fn run_hermes_plugins(args: &[&str]) {
+    let bin = std::env::var_os("HOME")
+        .map(|h| std::path::PathBuf::from(h).join(".local/bin/hermes"))
+        .filter(|p| p.exists())
+        .unwrap_or_else(|| std::path::PathBuf::from("hermes"));
+    let _ = std::process::Command::new(bin).arg("plugins").args(args).status();
+}
+
 /// Install (or remove) a file that is wholly ours: the OpenCode plugin, Copilot's hook file.
 pub fn set_file(path: &Path, contents: &str, on: bool) -> anyhow::Result<()> {
     if on {
@@ -315,6 +361,13 @@ mod tests {
         let copilot: Value = serde_json::from_str(&copilot_hook_file(addr)).unwrap();
         assert!(copilot["hooks"]["PreToolUse"][0]["bash"].as_str().unwrap().contains(&marker(addr, "copilot")));
         assert!(opencode_plugin("127.0.0.1:48000").contains("http://127.0.0.1:48000/hooks/opencode"));
+
+        let hermes = dir.join("hermes/plugins/agent-tower");
+        set_hermes_plugin(&hermes, "127.0.0.1:48000", true).unwrap();
+        assert!(hermes.join("plugin.yaml").exists());
+        assert!(std::fs::read_to_string(hermes.join("__init__.py")).unwrap().contains("http://127.0.0.1:48000/hooks/hermes"));
+        set_hermes_plugin(&hermes, "127.0.0.1:48000", false).unwrap();
+        assert!(!hermes.exists());
 
         // Backup keeps the pre-Winktower file across repeated connect/disconnect calls.
         let bak_dir = dir.join("bak");

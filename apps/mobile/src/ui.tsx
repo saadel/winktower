@@ -59,6 +59,7 @@ const LOGO: Record<Agent, number> = {
   cursor: require('../assets/agents/cursor.png'),
   copilot: require('../assets/agents/copilot.png'),
   antigravity: require('../assets/agents/antigravity.png'),
+  hermes: require('../assets/agents/hermes.png'),
 };
 
 /** Next to the agent's name, so it isn't read out. */

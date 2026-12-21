@@ -6,6 +6,7 @@ mod claude;
 mod codex;
 mod copilot;
 mod cursor;
+mod hermes;
 mod opencode;
 
 use serde_json::{json, Value};
@@ -28,6 +29,7 @@ pub fn for_agent(agent: Agent) -> &'static dyn Adapter {
         Agent::Cursor => &cursor::Cursor,
         Agent::Copilot => &copilot::Copilot,
         Agent::Antigravity => &antigravity::Antigravity,
+        Agent::Hermes => &hermes::Hermes,
     }
 }
 

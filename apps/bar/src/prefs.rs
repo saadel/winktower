@@ -233,7 +233,7 @@ const CODEX_APP: &str = "/Applications/ChatGPT.app";
 const AGENTS_SHOWN: usize = 3;
 
 /// Agents offered in Settings, the most common first. Adapters never tried with the real agent stay off.
-const CONNECTABLE: [Agent; 4] = [Agent::ClaudeCode, Agent::Codex, Agent::OpenCode, Agent::Antigravity];
+const CONNECTABLE: [Agent; 5] = [Agent::ClaudeCode, Agent::Codex, Agent::OpenCode, Agent::Antigravity, Agent::Hermes];
 
 /// The user-wide file Connect writes: settings we merge into, or a file that is wholly ours.
 fn config_path(agent: Agent) -> Option<PathBuf> {
@@ -244,6 +244,7 @@ fn config_path(agent: Agent) -> Option<PathBuf> {
         Agent::Codex => install::codex_hook_path(),
         Agent::Cursor => home().map(|h| h.join(".cursor/hooks.json")),
         Agent::Antigravity => home().map(|h| h.join(".gemini/config/hooks.json")),
+        Agent::Hermes => install::hermes_plugin_dir(),
         _ => home().map(|h| h.join(".claude/settings.json")),
     }
 }
@@ -255,6 +256,7 @@ fn marker(agent: Agent) -> String {
 fn is_connected(agent: Agent, path: &std::path::Path) -> bool {
     match agent {
         Agent::OpenCode | Agent::Copilot => path.exists(),
+        Agent::Hermes => path.join("__init__.py").exists(),
         _ => install::is_installed(path, &marker(agent)),
     }
 }
@@ -265,6 +267,7 @@ fn set_connected(s: &mut Bar, agent: Agent, on: bool) {
     let result = match (agent, on) {
         (Agent::OpenCode, on) => install::set_file(&path, install::OPENCODE_PLUGIN, on),
         (Agent::Copilot, on) => install::set_file(&path, &install::copilot_hook_file(tower_core::DEFAULT_ADDR), on),
+        (Agent::Hermes, on) => install::set_hermes_plugin(&path, tower_core::DEFAULT_ADDR, on),
         (Agent::Antigravity, on) => {
             let hooks = on.then(|| install::antigravity_hooks(tower_core::DEFAULT_ADDR));
             install::set_entry(&path, "agent-tower", hooks.as_ref())
@@ -332,6 +335,7 @@ pub fn scene(s: &mut Bar, page: Page, dark: bool) {
         AgentHook { agent: Agent::Codex, path: Some("~/.codex/hooks.json".into()), installed: false, untrusted: false, error: None },
         AgentHook { agent: Agent::OpenCode, path: Some("~/.config/opencode/plugins/agent-tower.js".into()), installed: true, untrusted: false, error: None },
         AgentHook { agent: Agent::Antigravity, path: Some("~/.gemini/config/hooks.json".into()), installed: false, untrusted: false, error: None },
+        AgentHook { agent: Agent::Hermes, path: Some("~/.hermes/plugins/agent-tower".into()), installed: false, untrusted: false, error: None },
     ];
 }
 

@@ -63,6 +63,9 @@ enum AgentArg {
     Opencode,
     /// Writes the `agent-tower` entry into `~/.gemini/config/hooks.json`.
     Antigravity,
+    /// Writes a plugin folder (`plugin.yaml` + `__init__.py`); `--install`/`--uninstall` take the
+    /// plugin directory (default: `~/.hermes/plugins/agent-tower` when given as `default`).
+    Hermes,
 }
 
 #[tokio::main]
@@ -109,9 +112,24 @@ async fn main() -> anyhow::Result<()> {
             }
             Ok(())
         }
+        Cmd::Hooks { agent: AgentArg::Hermes, install: inst, uninstall } => {
+            let resolve = |p: std::path::PathBuf| {
+                if p.as_os_str() == "default" { install::hermes_plugin_dir().unwrap_or(p) } else { p }
+            };
+            if let Some(dir) = inst.map(resolve) {
+                install::set_hermes_plugin(&dir, &cli.addr, true)?;
+                println!("installed hermes plugin at {}", dir.display());
+            } else if let Some(dir) = uninstall.map(resolve) {
+                install::set_hermes_plugin(&dir, &cli.addr, false)?;
+                println!("removed hermes plugin at {}", dir.display());
+            } else {
+                print!("{}", install::hermes_plugin(&cli.addr));
+            }
+            Ok(())
+        }
         Cmd::Hooks { agent, install: inst, uninstall } => {
             let (hooks, slug) = match agent {
-                AgentArg::Opencode | AgentArg::Antigravity => unreachable!("handled above"),
+                AgentArg::Opencode | AgentArg::Antigravity | AgentArg::Hermes => unreachable!("handled above"),
                 AgentArg::Claude => (install::claude_hooks(&cli.addr), "claude"),
                 AgentArg::Codex => (install::codex_hooks(&cli.addr), "codex"),
             };

@@ -6,7 +6,7 @@ import * as SecureStore from 'expo-secure-store';
 import { decideSample, restartSample, sampleState, watchSample } from './sample';
 
 /** As serialized. (`claude` is only the URL and session-key slug.) */
-export type Agent = 'claude_code' | 'codex' | 'opencode' | 'cursor' | 'copilot' | 'antigravity';
+export type Agent = 'claude_code' | 'codex' | 'opencode' | 'cursor' | 'copilot' | 'antigravity' | 'hermes';
 
 export const AGENT_LABEL: Record<Agent, string> = {
   claude_code: 'Claude Code',
@@ -15,6 +15,7 @@ export const AGENT_LABEL: Record<Agent, string> = {
   cursor: 'Cursor',
   copilot: 'GitHub Copilot',
   antigravity: 'Antigravity',
+  hermes: 'Hermes',
 };
 
 export type SessionState = 'working' | 'needs_approval' | 'waiting_for_input' | 'done';

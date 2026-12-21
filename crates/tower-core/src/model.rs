@@ -17,6 +17,7 @@ pub enum Agent {
     Cursor,
     Copilot,
     Antigravity,
+    Hermes,
 }
 
 impl Agent {
@@ -29,6 +30,7 @@ impl Agent {
             Agent::Cursor => "cursor",
             Agent::Copilot => "copilot",
             Agent::Antigravity => "antigravity",
+            Agent::Hermes => "hermes",
         }
     }
 
@@ -40,6 +42,7 @@ impl Agent {
             "cursor" => Some(Agent::Cursor),
             "copilot" => Some(Agent::Copilot),
             "antigravity" => Some(Agent::Antigravity),
+            "hermes" => Some(Agent::Hermes),
             _ => None,
         }
     }
@@ -52,6 +55,7 @@ impl Agent {
             Agent::Cursor => "Cursor",
             Agent::Copilot => "GitHub Copilot",
             Agent::Antigravity => "Antigravity",
+            Agent::Hermes => "Hermes",
         }
     }
 }

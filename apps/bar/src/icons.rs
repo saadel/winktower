@@ -22,6 +22,7 @@ pub fn logo(agent: Agent) -> &'static Icon {
         Agent::Cursor => svg!("cursor"),
         Agent::Copilot => svg!("copilot"),
         Agent::Antigravity => svg!("antigravity"),
+        Agent::Hermes => svg!("hermes"),
     }
 }
 

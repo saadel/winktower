@@ -13,7 +13,7 @@ token. The tray app talks to the core directly and needs none.
 
 | Route | |
 |---|---|
-| `POST /hooks/{agent}` | Local. Agent hooks (`claude`, `codex`, `opencode`, `antigravity`). Returns at once, or holds a permission request until decided. |
+| `POST /hooks/{agent}` | Local. Agent hooks (`claude`, `codex`, `opencode`, `antigravity`, `hermes`). Returns at once, or holds a permission request until decided. |
 | `GET /api/state` | `{ sessions, approvals, history }`; approvals carry `always_label`. Phones get an empty `history` |
 | `POST /api/approvals/{id}` | `{"behavior":"allow"}`, `"allow_always"`, `"ask"`, `{"behavior":"deny","message":"…"}`, or for a question `{"behavior":"answer","answers":{"<question>":"<label, label or text>"}}`. 404 if no longer pending or a question is left open |
 | `GET /api/events` | Server-sent events: `changed` (full snapshot), `approval_requested` and `finished` |
