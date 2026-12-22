@@ -18,7 +18,7 @@ let run: AbortController | undefined;
 const listeners = new Set<() => void>();
 
 let reduceMotion = false;
-AccessibilityInfo.isReduceMotionEnabled().then((on) => (reduceMotion = on));
+AccessibilityInfo.isReduceMotionEnabled().then((on) => (reduceMotion = on), () => {});
 AccessibilityInfo.addEventListener('reduceMotionChanged', (on) => (reduceMotion = on));
 
 const shown = (s: Snapshot | null) => s && [...s.approvals.map((a) => a.id), ...s.sessions.map((x) => x.key + x.state)].join();

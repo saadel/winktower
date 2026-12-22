@@ -21,7 +21,10 @@ export default function Home() {
   const [paired, setPaired] = useState<string | null>();
   useFocusEffect(
     useCallback(() => {
-      getTowers().then((all) => setPaired(all.map((t) => t.token).join() || null));
+      getTowers().then(
+        (all) => setPaired(all.map((t) => t.token).join() || null),
+        () => setPaired(null),
+      );
     }, []),
   );
   if (paired === undefined) return null;

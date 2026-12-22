@@ -29,7 +29,10 @@ export default function Pair() {
   }
 
   useEffect(() => {
-    getTowers().then((all) => setCurrent(isSample() ? [] : all.map((t) => towerName(t.baseUrl))));
+    getTowers().then(
+      (all) => setCurrent(isSample() ? [] : all.map((t) => towerName(t.baseUrl))),
+      () => setCurrent([]),
+    );
   }, []);
 
   const submit = async () => {

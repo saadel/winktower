@@ -5,14 +5,18 @@ import { Platform } from 'react-native';
 
 import { isSample, setPushToken } from './api';
 
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowBanner: true,
-    shouldShowList: true,
-    shouldPlaySound: true,
-    shouldSetBadge: false,
-  }),
-});
+try {
+  Notifications.setNotificationHandler({
+    handleNotification: async () => ({
+      shouldShowBanner: true,
+      shouldShowList: true,
+      shouldPlaySound: true,
+      shouldSetBadge: false,
+    }),
+  });
+} catch {
+  // Ignore if the native notifications module isn't ready yet during launch.
+}
 
 /** Ask for permission and tell the tower where to push. Returns what happened, for Settings. */
 export async function registerPush(): Promise<string> {
