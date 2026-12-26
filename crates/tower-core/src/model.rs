@@ -379,9 +379,13 @@ pub enum Outcome {
     Allowed,
     /// Allowed, plus a standing rule.
     AllowedAlways,
+    /// Silently allowed by the local policy engine (`rules.toml`).
+    AutoAllowed,
     /// A question was answered.
     Answered,
     Denied,
+    /// Silently denied by the local policy engine (`rules.toml`).
+    AutoDenied,
     /// Handed back to the agent's own prompt.
     Asked,
     /// Nobody answered in time; handed back to the agent.
@@ -406,8 +410,10 @@ impl Outcome {
         match self {
             Outcome::Allowed => "Allowed",
             Outcome::AllowedAlways => "Allowed, don't ask again",
+            Outcome::AutoAllowed => "Auto-allowed",
             Outcome::Answered => "Answered",
             Outcome::Denied => "Denied",
+            Outcome::AutoDenied => "Auto-denied",
             Outcome::Asked => "Sent to agent",
             Outcome::TimedOut => "Timed out",
             Outcome::Withdrawn => "Withdrawn",
@@ -443,6 +449,9 @@ pub struct Snapshot {
     pub approvals: Vec<Approval>,
     /// Newest first. Shared, so a snapshot per hook event doesn't copy it.
     pub history: Arc<Vec<HistoryEntry>>,
+    /// Active auto-approve / guardrail policy mode (`ask`, `guardrail`, `strict`).
+    #[serde(default)]
+    pub policy_mode: crate::policy::PolicyMode,
 }
 
 /// Broadcast to UIs whenever something changes.

@@ -271,9 +271,22 @@ fn header(snap: &Snapshot, p: &Palette) -> El {
         1 => ("1 waiting".to_string(), p.amber),
         n => (format!("{n} waiting"), p.amber),
     };
+    let (mode_label, mode_color) = match snap.policy_mode {
+        tower_core::PolicyMode::Guardrail => ("Guardrail", p.green),
+        tower_core::PolicyMode::Strict => ("Strict", p.amber),
+        tower_core::PolicyMode::Ask => ("Ask", p.dim),
+    };
     row().key("header").w_full().h(HEADER_H).pl(14.0).pr(8.0).gap(8.0).center_y()
         .child(icon(if snap.approvals.is_empty() { &icons::TOWER } else { &icons::TOWER_AWAKE }, 18.0).color(p.text))
         .child(text("Winktower").font(type_::TITLE).color(p.text))
+        .child(el().key("policy-mode").role("button").label(format!("Policy: {mode_label}")).help("Auto-approve settings").focusable(true)
+            .h(18.0).px(6.0).radius(99.0)
+            .fill(mode_color.alpha(0.14)).hover_fill(mode_color.alpha(0.22)).center()
+            .child(text(mode_label).font(type_::LABEL).color(mode_color))
+            .on_press(|s: &mut Bar| {
+                s.prefs.page = prefs::Page::Requests;
+                prefs::open(s);
+            }))
         .child(spacer())
         .child(text(status).font(type_::LABEL).color(color))
         .child(
@@ -599,8 +612,8 @@ fn by_day(snap: &Snapshot) -> Vec<(String, Vec<&HistoryEntry>)> {
 
 fn outcome_style(o: Outcome, p: &Palette) -> (&'static rune::Icon, Color) {
     match o {
-        Outcome::Allowed | Outcome::AllowedAlways | Outcome::Answered => (&icons::CHECK, p.green),
-        Outcome::Denied => (&icons::CROSS, p.red),
+        Outcome::Allowed | Outcome::AllowedAlways | Outcome::AutoAllowed | Outcome::Answered => (&icons::CHECK, p.green),
+        Outcome::Denied | Outcome::AutoDenied => (&icons::CROSS, p.red),
         Outcome::Asked | Outcome::Withdrawn => (&icons::RETURN, p.dim),
         Outcome::TimedOut => (&icons::CLOCK, p.amber),
     }
@@ -638,8 +651,8 @@ fn history_footer(s: &Bar, p: &Palette) -> El {
     let (mut allowed, mut denied, mut other) = (0, 0, 0);
     for h in snap.history.iter().filter(|h| h.closed_at.with_timezone(&Local).date_naive() == today) {
         match h.outcome {
-            Outcome::Allowed | Outcome::AllowedAlways => allowed += 1,
-            Outcome::Denied => denied += 1,
+            Outcome::Allowed | Outcome::AllowedAlways | Outcome::AutoAllowed => allowed += 1,
+            Outcome::Denied | Outcome::AutoDenied => denied += 1,
             _ => other += 1,
         }
     }
@@ -768,6 +781,7 @@ pub fn demo(with_approvals: bool) -> Snapshot {
     let done = |a: Approval, outcome, mins| HistoryEntry { approval: a, outcome, closed_at: now - Duration::minutes(mins), answered_by: None };
     let mut snap = Snapshot {
         rev: 0,
+        policy_mode: tower_core::PolicyMode::Guardrail,
         sessions: vec![
             session("a", Agent::ClaudeCode, "docs-site", SessionState::Working, Some("Read"), 3),
             session("b", Agent::ClaudeCode, "mini-erp", SessionState::WaitingForInput, Some("Edit"), 300),

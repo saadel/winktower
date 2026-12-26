@@ -9,7 +9,7 @@ use anyhow::Context;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand, ValueEnum};
-use tower_core::{install, server, Agent, Store, TowerEvent};
+use tower_core::{install, policy, server, Agent, PolicyEngine, PolicyMode, Store, TowerEvent};
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -85,6 +85,11 @@ enum Cmd {
         #[arg(long, default_value = "claude")]
         agent: String,
     },
+    /// Manage the local auto-approve / guardrail policy (`rules.toml`).
+    Policy {
+        #[command(subcommand)]
+        action: PolicyCmd,
+    },
     /// Watch active sessions and answer approval requests interactively in the terminal.
     Watch,
     /// Print, install or remove the hook config for an agent.
@@ -97,6 +102,52 @@ enum Cmd {
         #[arg(long)]
         uninstall: Option<PathBuf>,
     },
+}
+
+#[derive(Subcommand)]
+enum PolicyCmd {
+    /// Write a well-commented starter `rules.toml` to `~/.config/winktower/rules.toml`.
+    Init {
+        /// Overwrite an existing `rules.toml`.
+        #[arg(long, default_value_t = false)]
+        force: bool,
+    },
+    /// Set the active policy mode (`ask`, `guardrail`, or `strict`).
+    Mode {
+        /// Mode to write into `rules.toml`.
+        mode: PolicyModeArg,
+    },
+    /// Dry-run a command against the active policy rules and print which rule matched.
+    Test {
+        /// Command string to test.
+        cmd: String,
+        /// Agent slug to simulate (`claude`, `codex`, `opencode`, `cursor`, `copilot`, ...).
+        #[arg(long, default_value = "claude")]
+        agent: String,
+        /// Tool name to simulate.
+        #[arg(long, default_value = "Bash")]
+        tool: String,
+        /// Optional file path to include in `tool_input.file_path`.
+        #[arg(long)]
+        path: Option<String>,
+    },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum PolicyModeArg {
+    Ask,
+    Guardrail,
+    Strict,
+}
+
+impl From<PolicyModeArg> for PolicyMode {
+    fn from(v: PolicyModeArg) -> Self {
+        match v {
+            PolicyModeArg::Ask => PolicyMode::Ask,
+            PolicyModeArg::Guardrail => PolicyMode::Guardrail,
+            PolicyModeArg::Strict => PolicyMode::Strict,
+        }
+    }
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -143,6 +194,28 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Revoke { id } => revoke_device(&cli.addr, &id),
         Cmd::Doctor => doctor(&cli.addr),
         Cmd::Test { cmd, agent } => test_approval(&cli.addr, &agent, &cmd),
+        Cmd::Policy { action } => match action {
+            PolicyCmd::Init { force } => {
+                let path = policy::default_policy_path();
+                policy::init_policy_file(&path, force)?;
+                println!("wrote starter policy to {}", path.display());
+                Ok(())
+            }
+            PolicyCmd::Mode { mode } => {
+                let path = policy::resolve_policy_path();
+                let m: PolicyMode = mode.into();
+                policy::set_mode_in_file(&path, m)?;
+                println!("set policy mode to {} ({})", m.label(), path.display());
+                Ok(())
+            }
+            PolicyCmd::Test { cmd, agent, tool, path } => {
+                let rules_path = policy::resolve_policy_path();
+                let engine = PolicyEngine::from_path(rules_path.clone());
+                let out = format_policy_test(&engine, &rules_path, &agent, &tool, &cmd, path.as_deref())?;
+                println!("{out}");
+                Ok(())
+            }
+        },
         Cmd::Watch => watch(&cli.addr),
         Cmd::Hooks { agent: AgentArg::Opencode, install: inst, uninstall } => {
             let plugin = install::opencode_plugin(&cli.addr);
@@ -434,6 +507,53 @@ fn test_hook_payload(cmd: &str) -> serde_json::Value {
     })
 }
 
+fn format_policy_test(
+    engine: &PolicyEngine,
+    rules_path: &std::path::Path,
+    agent_slug: &str,
+    tool: &str,
+    cmd: &str,
+    file_path: Option<&str>,
+) -> anyhow::Result<String> {
+    let agent = Agent::from_slug(agent_slug)
+        .ok_or_else(|| anyhow::anyhow!("unknown agent slug {agent_slug:?}"))?;
+    let mut input = serde_json::json!({ "command": cmd });
+    if let Some(fp) = file_path {
+        input["file_path"] = serde_json::json!(fp);
+    }
+    let verdict = engine.evaluate(agent, tool, cmd, &input);
+    let risk = match verdict.risk {
+        tower_core::Risk::Normal => "normal",
+        tower_core::Risk::Medium => "medium",
+        tower_core::Risk::High => "high",
+    };
+    let decision = match &verdict.decision {
+        tower_core::Decision::Allow if verdict.auto => "AUTO-ALLOW",
+        tower_core::Decision::Deny { .. } if verdict.auto => "AUTO-DENY",
+        _ => "ASK",
+    };
+    let matched = match &verdict.matched {
+        Some(m) => {
+            let reason = m
+                .reason
+                .as_deref()
+                .map(|r| format!("  reason: {r}"))
+                .unwrap_or_default();
+            format!("rule #{} ({} — {}){reason}", m.index, m.action.as_str(), m.summary)
+        }
+        None => format!("no rule matched (mode = {})", verdict.mode.as_str()),
+    };
+    let src = if rules_path.exists() {
+        rules_path.display().to_string()
+    } else {
+        format!("{} (missing; using default Ask mode)", rules_path.display())
+    };
+    Ok(format!(
+        "Decision: {decision}\nMode:     {}\nRisk:     {risk}\nMatch:    {matched}\nRules:    {src}",
+        verdict.mode.label()
+    ))
+}
+
 fn format_test_decision(reply: &serde_json::Value) -> String {
     let d = &reply["hookSpecificOutput"]["decision"];
     match d["behavior"].as_str() {
@@ -513,7 +633,17 @@ fn doctor(addr: &str) -> anyhow::Result<()> {
         Tailnet::Checking => println!("  - Tailscale     checking…"),
     }
 
-    // 2. Paired devices.
+    // 2. Active policy mode.
+    let policy_path = policy::resolve_policy_path();
+    let local_mode = PolicyEngine::from_path(policy_path.clone()).mode();
+    let mode_detail = if policy_path.exists() {
+        format!("{} ({})", local_mode.label(), policy_path.display())
+    } else {
+        format!("{} (default; run `towerd policy init`)", local_mode.label())
+    };
+    println!("  ✓ Policy        {mode_detail}");
+
+    // 3. Paired devices.
     if let Ok(raw) = api(addr, "GET", "/api/devices", None) {
         if let Ok(list) = serde_json::from_slice::<Vec<serde_json::Value>>(&raw) {
             let active = list.iter().filter(|d| d["revoked"] != true).count();
@@ -841,5 +971,41 @@ mod tests {
         assert_eq!(parse_watch_action("3", false), WatchAction::Deny(Some("Ask before editing".into())));
         assert_eq!(parse_watch_action("e", false), WatchAction::Expand);
         assert_eq!(parse_watch_action("q", false), WatchAction::Quit);
+    }
+
+    #[test]
+    fn policy_test_output_reports_rule_and_guardrail_verdicts() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("wt-cli-policy-{}-{stamp}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("rules.toml");
+        policy::init_policy_file(&path, true).unwrap();
+        let engine = PolicyEngine::from_path(path.clone());
+
+        let allow = format_policy_test(&engine, &path, "claude", "Bash", "cargo test --workspace", None).unwrap();
+        assert!(allow.contains("Decision: AUTO-ALLOW"));
+        assert!(allow.contains("Mode:     Guardrail"));
+        assert!(allow.contains("rule #5"));
+
+        let deny = format_policy_test(&engine, &path, "claude", "Bash", "cat .env", None).unwrap();
+        assert!(deny.contains("Decision: AUTO-DENY"));
+        assert!(deny.contains("rule #1"));
+        assert!(deny.contains(".env files are protected"));
+
+        let ask = format_policy_test(&engine, &path, "claude", "Bash", "sudo apt update", None).unwrap();
+        assert!(ask.contains("Decision: ASK"));
+        assert!(ask.contains("Risk:     high"));
+
+        policy::set_mode_in_file(&path, PolicyMode::Strict).unwrap();
+        let strict_engine = PolicyEngine::from_path(path.clone());
+        assert_eq!(strict_engine.mode(), PolicyMode::Strict);
+        let strict_unmatched = format_policy_test(&strict_engine, &path, "claude", "Bash", "ls -la", None).unwrap();
+        assert!(strict_unmatched.contains("Decision: ASK"));
+        assert!(strict_unmatched.contains("Mode:     Strict"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

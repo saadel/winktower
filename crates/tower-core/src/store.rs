@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use crate::devices::Devices;
 use crate::model::*;
+use crate::policy::PolicyEngine;
 
 /// Sessions untouched for this long are dropped from the board.
 const SESSION_TTL_HOURS: i64 = 12;
@@ -37,16 +38,23 @@ pub struct Store {
     tx: broadcast::Sender<TowerEvent>,
     /// Paired remote devices. In memory until [`Devices::load`].
     pub devices: Devices,
+    /// Local auto-approve / guardrail policy engine (`rules.toml`, hot-reloaded).
+    pub policy: Arc<PolicyEngine>,
 }
 
 impl Store {
     pub fn new() -> Arc<Self> {
+        Self::with_policy(Arc::new(PolicyEngine::default()))
+    }
+
+    pub fn with_policy(policy: Arc<PolicyEngine>) -> Arc<Self> {
         let (tx, _) = broadcast::channel(256);
         Arc::new(Self {
             inner: Mutex::new(Inner::default()),
             rev: AtomicU64::new(0),
             tx,
             devices: Devices::default(),
+            policy,
         })
     }
 
@@ -70,7 +78,13 @@ impl Store {
         });
         let mut approvals: Vec<_> = inner.pending.values().map(|p| p.approval.clone()).collect();
         approvals.sort_by_key(|a| a.created_at);
-        Snapshot { rev: self.rev(), sessions, approvals, history: inner.history.clone() }
+        Snapshot {
+            rev: self.rev(),
+            sessions,
+            approvals,
+            history: inner.history.clone(),
+            policy_mode: self.policy.mode(),
+        }
     }
 
     /// Restore history saved by a previous run (newest first). Emits a change.
@@ -185,6 +199,67 @@ impl Store {
         if let Some(s) = finished {
             let _ = self.tx.send(TowerEvent::Finished(s));
         }
+    }
+
+    /// Record a permission request resolved automatically by the policy engine.
+    /// Does not queue a pending approval or emit [`TowerEvent::ApprovalRequested`],
+    /// so neither the menu bar nor phones are interrupted.
+    pub fn record_auto_decision(&self, ev: &HookEvent, outcome: Outcome, risk: Risk) {
+        let HookKind::PermissionRequest { tool, summary, suggestions, .. } = &ev.kind else {
+            return;
+        };
+        let now = Utc::now();
+        let key = ev.session_key();
+        let mut inner = self.inner.lock().unwrap();
+
+        let has_pending = inner.pending.values().any(|p| p.approval.session_key == key);
+        let s = inner.sessions.entry(key.clone()).or_insert_with(|| Session {
+            key: key.clone(),
+            agent: ev.agent,
+            session_id: ev.session_id.clone(),
+            cwd: ev.cwd.clone(),
+            project: project_name(ev.cwd.as_deref()),
+            state: SessionState::Working,
+            last_tool: None,
+            last_message: None,
+            started_at: now,
+            updated_at: now,
+        });
+        if ev.cwd.is_some() && s.cwd != ev.cwd {
+            s.cwd = ev.cwd.clone();
+            s.project = project_name(ev.cwd.as_deref());
+        }
+        s.last_tool = Some(tool.clone());
+        s.updated_at = now;
+        if !has_pending && s.state == SessionState::NeedsApproval {
+            s.state = SessionState::Working;
+        }
+
+        let approval = Approval {
+            id: Uuid::new_v4(),
+            session_key: key,
+            agent: ev.agent,
+            project: project_name(ev.cwd.as_deref()),
+            tool_name: tool.clone(),
+            summary: visible(summary),
+            tool_input: serde_json::Value::Null,
+            created_at: now,
+            suggestions: suggestions.clone(),
+            always_label: None,
+            risk,
+        };
+        let history = Arc::make_mut(&mut inner.history);
+        history.insert(0, HistoryEntry {
+            approval,
+            outcome,
+            closed_at: now,
+            answered_by: None,
+        });
+        history.truncate(HISTORY_LIMIT);
+
+        let cutoff = now - Duration::hours(SESSION_TTL_HOURS);
+        inner.sessions.retain(|_, s| s.updated_at > cutoff);
+        self.emit_changed(&inner);
     }
 
     /// Register a permission request and get a receiver for the decision.

@@ -355,7 +355,7 @@ pub fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
     cx.foreground(p.text);
     let page = match s.prefs.page {
         Page::General => general(s, &p, &k),
-        Page::Requests => requests(&p, &k),
+        Page::Requests => requests(s, &p, &k),
         Page::Agents => agents(s, &p),
         Page::Devices => devices(s, &p),
         Page::Shortcuts => shortcuts(s, &p, &k),
@@ -483,7 +483,7 @@ fn general(s: &Bar, p: &Palette, k: &Kit) -> El {
         .child(field("History", p, history))
 }
 
-fn requests(p: &Palette, k: &Kit) -> El {
+fn requests(s: &Bar, p: &Palette, k: &Kit) -> El {
     let cfg = settings::get();
     let mut choices = col().w_full().gap(10.0);
     for choice in OnRequest::ALL {
@@ -516,8 +516,50 @@ fn requests(p: &Palette, k: &Kit) -> El {
         sound = sound.child(hint("Move Winktower to your Applications folder to get notifications.", p));
     }
 
+    let policy_modes = [
+        tower_core::PolicyMode::Ask,
+        tower_core::PolicyMode::Guardrail,
+        tower_core::PolicyMode::Strict,
+    ];
+    let active_mode = s.snap.policy_mode;
+    let mode_idx = policy_modes.iter().position(|m| *m == active_mode);
+    let mode_picker = SegmentedControl::new(&["Ask", "Guardrail", "Strict"], mode_idx)
+        .label("Auto-approve mode")
+        .on_pick(move |s: &mut Bar, i, _| {
+            let mode = policy_modes[i];
+            let path = tower_core::policy::resolve_policy_path();
+            if let Err(e) = tower_core::policy::set_mode_in_file(&path, mode) {
+                eprintln!("winktower: failed to update rules.toml: {e}");
+            }
+            s.store.refresh();
+        })
+        .build(k);
+    let mode_hint = match active_mode {
+        tower_core::PolicyMode::Ask => "Ask on every unmatched request.",
+        tower_core::PolicyMode::Guardrail => "Auto-allows normal risk; asks on medium/high or unmatched.",
+        tower_core::PolicyMode::Strict => "Only auto-allows explicit rules in rules.toml.",
+    };
+    let policy_section = col().w_full().gap(8.0)
+        .child(row().child(mode_picker))
+        .child(hint(mode_hint, p))
+        .child(row().child(button("edit-rules", "Edit rules.toml…", p).on_press(|s: &mut Bar| {
+            let path = tower_core::policy::resolve_policy_path();
+            if !path.exists() {
+                if let Err(e) = tower_core::policy::init_policy_file(&path, false) {
+                    eprintln!("winktower: failed to create rules.toml: {e}");
+                    return;
+                }
+                s.store.refresh();
+            }
+            if let Some(p) = path.to_str() {
+                launch(&[p]);
+            }
+        })));
+
     col().w_full().gap(16.0)
         .child(field("When a request arrives", p, choices))
+        .child(divider(p))
+        .child(field("Auto-approve", p, policy_section))
         .child(divider(p))
         .child(field("Alert me about", p, alerts))
         .child(divider(p))

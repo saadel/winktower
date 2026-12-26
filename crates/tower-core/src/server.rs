@@ -40,8 +40,9 @@ use uuid::Uuid;
 
 use crate::adapters;
 use crate::devices::{Notify, PairingError, WebPushSub};
-use crate::model::{Agent, Decision, DeviceRef, HookKind, Snapshot, TowerEvent};
+use crate::model::{Agent, Decision, DeviceRef, HookKind, Outcome, Snapshot, TowerEvent};
 use crate::pairing;
+use crate::policy::PolicyMode;
 use crate::push;
 use crate::store::{ApprovalGuard, Store};
 use crate::tls::HostCert;
@@ -84,6 +85,7 @@ pub struct ServerInfo {
     pub lan: Option<String>,
     pub lan_enabled: bool,
     pub fp: Option<String>,
+    pub policy_mode: PolicyMode,
 }
 
 #[derive(Clone)]
@@ -139,6 +141,7 @@ pub async fn serve(store: Arc<Store>, mut cfg: Config) -> anyhow::Result<()> {
         lan: None,
         lan_enabled: cfg.lan_addr.is_some(),
         fp: None,
+        policy_mode: store.policy.mode(),
     }));
 
     // Optionally bring up the direct LAN HTTPS listener with a self-signed cert.
@@ -530,7 +533,9 @@ fn hex_val(b: u8) -> Option<u8> {
 }
 
 async fn server_info(State(app): State<AppState>) -> Json<ServerInfo> {
-    Json(app.info.lock().unwrap().clone())
+    let mut info = app.info.lock().unwrap().clone();
+    info.policy_mode = app.store.policy.mode();
+    Json(info)
 }
 
 #[derive(Deserialize)]
@@ -685,6 +690,33 @@ async fn hook(
         tracing::debug!(?raw, "unrecognized hook payload");
         return hand_back();
     };
+
+    // Evaluate auto-approve / guardrail policy before queueing a blocking approval or notifying.
+    if let HookKind::PermissionRequest { tool, input, summary, .. } = &ev.kind {
+        let verdict = app.store.policy.evaluate(ev.agent, tool, summary, input);
+        if verdict.auto {
+            let outcome = match &verdict.decision {
+                Decision::Allow => Outcome::AutoAllowed,
+                Decision::Deny { .. } => Outcome::AutoDenied,
+                _ => Outcome::Asked,
+            };
+            app.store.record_auto_decision(&ev, outcome, verdict.risk);
+            let rule_note = verdict
+                .matched
+                .as_ref()
+                .map(|m| format!("rule #{} ({})", m.index, m.summary))
+                .unwrap_or_else(|| format!("mode={}", verdict.mode.as_str()));
+            tracing::info!(
+                agent = ev.agent.slug(),
+                tool = %tool,
+                outcome = outcome.label(),
+                %rule_note,
+                "policy auto-resolved permission request"
+            );
+            return Json(adapter.render_decision(&verdict.decision));
+        }
+    }
+
     app.store.apply(&ev);
 
     if !matches!(ev.kind, HookKind::PermissionRequest { .. }) {
@@ -1184,6 +1216,73 @@ mod tests {
         // No token loaded: refused, not open.
         let unset = router(Store::new(), Config::default());
         assert_eq!(status(&unset, local("GET", "/api/state", json!(null))).await, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn policy_auto_resolves_without_queueing_or_notifying() {
+        let policy = crate::policy::parse_policy(
+            r#"
+            mode = "guardrail"
+            [[rule]]
+            action = "deny"
+            path = "**/.env*"
+            reason = "env blocked"
+            "#,
+        )
+        .unwrap();
+        let store = Store::with_policy(Arc::new(crate::policy::PolicyEngine::with_policy(policy)));
+        store.devices.set_local_token(LOCAL);
+        let mut events = store.subscribe();
+        let app = router(store.clone(), Config::default());
+
+        // Safe command -> auto-allowed immediately.
+        let resp = app
+            .clone()
+            .oneshot(req(
+                "POST",
+                "/hooks/claude",
+                json!({
+                    "hook_event_name": "PermissionRequest",
+                    "session_id": "s1",
+                    "cwd": "/tmp/demo",
+                    "tool_name": "Bash",
+                    "tool_input": { "command": "cargo test --workspace" }
+                }),
+            ))
+            .await
+            .unwrap();
+        let out = body_json(resp).await;
+        assert_eq!(out["hookSpecificOutput"]["decision"]["behavior"], "allow");
+        assert!(store.snapshot().approvals.is_empty());
+        assert_eq!(store.snapshot().history[0].outcome, Outcome::AutoAllowed);
+
+        // .env read -> auto-denied immediately with reason.
+        let resp = app
+            .clone()
+            .oneshot(req(
+                "POST",
+                "/hooks/claude",
+                json!({
+                    "hook_event_name": "PermissionRequest",
+                    "session_id": "s1",
+                    "cwd": "/tmp/demo",
+                    "tool_name": "Read",
+                    "tool_input": { "file_path": "/tmp/demo/.env.local" }
+                }),
+            ))
+            .await
+            .unwrap();
+        let out = body_json(resp).await;
+        assert_eq!(out["hookSpecificOutput"]["decision"]["behavior"], "deny");
+        assert_eq!(out["hookSpecificOutput"]["decision"]["message"], "env blocked");
+        assert!(store.snapshot().approvals.is_empty());
+        assert_eq!(store.snapshot().history[0].outcome, Outcome::AutoDenied);
+        assert_eq!(store.snapshot().policy_mode, PolicyMode::Guardrail);
+
+        // Neither event emitted ApprovalRequested.
+        while let Ok(ev) = events.try_recv() {
+            assert!(!matches!(ev, TowerEvent::ApprovalRequested(_)));
+        }
     }
 
     #[tokio::test]

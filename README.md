@@ -115,6 +115,22 @@ subtle warning badge, and the Deny drawer includes one-tap chips (*Explain first
 CA-trusted HTTPS with zero browser certificate warning; the iOS app prefers Local Wi-Fi when
 reachable and falls back to Tailscale automatically.
 
+## Auto-Approve Guardrails (`rules.toml`)
+
+Winktower can silently auto-approve safe commands and auto-deny forbidden actions before pinging your menu bar or phone, using `~/.config/winktower/rules.toml` (hot-reloaded on save):
+
+```bash
+towerd policy init                       # write a starter rules.toml
+towerd policy mode guardrail             # ask | guardrail | strict
+towerd policy test "rm -rf ./build"      # dry-run a command against active rules
+```
+
+- **`ask`** *(default when no file exists)*: prompt on every unmatched request.
+- **`guardrail`**: auto-approve `normal` risk commands; prompt on `medium`/`high` risk (`rm -rf`, `sudo`, `git push --force`, `DROP TABLE`, `.env`, `~/.ssh`) and interactive questions/plans.
+- **`strict`**: only auto-approve explicit `allow` rules.
+
+Ordered `[[rule]]` entries match `agent`, `tool` (glob), `cmd` (prefix or `"re:<regex>"`), and `path` (glob like `**/.env*` or `~/.ssh/**`), with an optional `reason` sent back on auto-deny. Auto-resolved requests still appear in History as **Auto-allowed** / **Auto-denied**.
+
 ## Keyboard Shortcuts (Mac)
 
 | Keys | Action |

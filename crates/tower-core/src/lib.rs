@@ -11,13 +11,15 @@ pub mod devices;
 pub mod install;
 pub mod model;
 pub mod pairing;
+pub mod policy;
 pub mod push;
 pub mod server;
 pub mod store;
 pub mod tailnet;
 pub mod tls;
 
-pub use model::{Agent, Approval, Choice, Decision, DeviceRef, HistoryEntry, Outcome, Question, Session, SessionState, Snapshot, TowerEvent};
+pub use model::{Agent, Approval, Choice, Decision, DeviceRef, HistoryEntry, Outcome, Question, Risk, Session, SessionState, Snapshot, TowerEvent};
+pub use policy::{PolicyEngine, PolicyMode};
 pub use store::Store;
 
 /// Default address the daemon listens on. Loopback only.

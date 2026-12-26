@@ -100,6 +100,8 @@
   }
   .badge.high { color: var(--red); border-color: rgba(239, 68, 68, 0.4); background: rgba(239, 68, 68, 0.08); }
   .badge.medium { color: var(--amber); border-color: rgba(245, 158, 11, 0.4); background: rgba(245, 158, 11, 0.08); }
+  .badge.ok { color: var(--green); border-color: rgba(34, 197, 94, 0.4); background: rgba(34, 197, 94, 0.08); }
+  .badge.mode { font-weight: 500; text-transform: capitalize; }
   .chips { display: none; flex-wrap: wrap; gap: 6px; }
   .chips.open { display: flex; }
   .chip {
@@ -173,6 +175,7 @@
   <header>
     <h1>Winktower</h1>
     <div class="header-right">
+      <span id="policy-badge" class="badge mode" hidden></span>
       <button id="push" type="button" class="icon-btn" aria-label="Enable push notifications" title="Push notifications" hidden>Push</button>
       <button id="chime" type="button" class="icon-btn" aria-label="Toggle notification chime" title="Notification chime">🔕</button>
       <div class="status"><span id="dot" class="dot"></span><span id="status">Connecting…</span></div>
@@ -186,6 +189,10 @@
   <section>
     <h2>Sessions</h2>
     <div id="sessions" class="stack"></div>
+  </section>
+  <section id="history-section" hidden>
+    <h2>History</h2>
+    <div id="history" class="stack"></div>
   </section>
 </main>
 <script>
@@ -300,6 +307,15 @@
     if (typeof snap.rev === 'number') rev = snap.rev;
     const approvals = snap.approvals || [];
     const sessions = snap.sessions || [];
+    const history = snap.history || [];
+    const pBadge = $('policy-badge');
+    if (snap.policy_mode) {
+      const m = snap.policy_mode;
+      pBadge.hidden = false;
+      pBadge.textContent = m === 'guardrail' ? 'Guardrail' : m === 'strict' ? 'Strict' : 'Ask';
+      pBadge.className = m === 'guardrail' ? 'badge mode ok' : m === 'strict' ? 'badge mode medium' : 'badge mode';
+      pBadge.title = 'Policy mode from rules.toml';
+    }
     const nextIds = new Set(approvals.map((a) => a.id));
     if (seenIds !== null && approvals.some((a) => !seenIds.has(a.id))) playChime();
     seenIds = nextIds;
@@ -369,6 +385,27 @@
           `<div class="session-body"><div class="meta"><strong>${esc(s.project)}</strong><span class="badge">${esc(s.agent)} · ${esc(s.state.replace(/_/g, ' '))}</span></div>` +
           (s.last_message ? `<div class="session-msg">${esc(s.last_message)}</div>` : '') +
           `</div></div></div>`;
+      }).join('');
+    }
+
+    const hSec = $('history-section');
+    const hRoot = $('history');
+    if (!history.length) {
+      hSec.hidden = true;
+    } else {
+      hSec.hidden = false;
+      const outcomeBadge = (o) => {
+        if (o === 'auto_allowed') return '<span class="badge ok">Auto-allowed</span>';
+        if (o === 'auto_denied') return '<span class="badge high">Auto-denied</span>';
+        if (o === 'allowed' || o === 'allowed_always' || o === 'answered') return '<span class="badge ok">Allowed</span>';
+        if (o === 'denied') return '<span class="badge high">Denied</span>';
+        if (o === 'timed_out') return '<span class="badge medium">Timed out</span>';
+        return `<span class="badge">${esc(String(o || '').replace(/_/g, ' '))}</span>`;
+      };
+      hRoot.innerHTML = history.slice(0, 20).map((h) => {
+        const a = h.approval || {};
+        return `<div class="card"><div class="meta"><span><strong>${esc(a.project)}</strong> · ${esc(a.agent)} · ${esc(a.tool_name)}</span>${outcomeBadge(h.outcome)}</div>` +
+          `<pre style="max-height:64px">${esc(a.summary)}</pre></div>`;
       }).join('');
     }
   }
