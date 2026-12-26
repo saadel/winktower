@@ -1591,7 +1591,7 @@ dependencies = [
 
 [[package]]
 name = "tower-core"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1630,7 +1630,7 @@ checksum = "8df9b6e13f2d32c91b9bd719c00d1958837bc7dec474d94952798cc8e69eeec3"
 
 [[package]]
 name = "towerd"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
