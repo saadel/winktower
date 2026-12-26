@@ -74,6 +74,17 @@ enum Cmd {
         /// Device UUID from `towerd devices`.
         id: String,
     },
+    /// Check daemon health, transports, paired devices, agent hooks, and systemd status.
+    Doctor,
+    /// Send a simulated approval request and print the decision returned from your UI/phone.
+    Test {
+        /// Command to simulate in the approval card.
+        #[arg(long, default_value = "rm -rf ./build")]
+        cmd: String,
+        /// Agent slug to simulate (`claude`, `codex`, `opencode`, `cursor`, `copilot`, ...).
+        #[arg(long, default_value = "claude")]
+        agent: String,
+    },
     /// Print, install or remove the hook config for an agent.
     Hooks {
         agent: AgentArg,
@@ -93,6 +104,10 @@ enum AgentArg {
     /// Writes a plugin file; `--install`/`--uninstall` take the plugin path (default:
     /// `~/.config/opencode/plugins/agent-tower.js` when given as `default`).
     Opencode,
+    /// Merges shell/MCP and session lifecycle hooks into `~/.cursor/hooks.json`.
+    Cursor,
+    /// Writes a drop-in hook file (`~/.copilot/hooks/winktower.json`).
+    Copilot,
     /// Writes the `agent-tower` entry into `~/.gemini/config/hooks.json`.
     Antigravity,
     /// Writes a plugin folder (`plugin.yaml` + `__init__.py`); `--install`/`--uninstall` take the
@@ -124,6 +139,8 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Pair { name, browser: _, ios, qr, no_wait } => pair(&cli.addr, &name, ios, qr, no_wait),
         Cmd::Devices => list_devices(&cli.addr),
         Cmd::Revoke { id } => revoke_device(&cli.addr, &id),
+        Cmd::Doctor => doctor(&cli.addr),
+        Cmd::Test { cmd, agent } => test_approval(&cli.addr, &agent, &cmd),
         Cmd::Hooks { agent: AgentArg::Opencode, install: inst, uninstall } => {
             let plugin = install::opencode_plugin(&cli.addr);
             let resolve = |p: std::path::PathBuf| {
@@ -168,11 +185,28 @@ async fn main() -> anyhow::Result<()> {
             }
             Ok(())
         }
+        Cmd::Hooks { agent: AgentArg::Copilot, install: inst, uninstall } => {
+            let file = install::copilot_hook_file(&cli.addr);
+            let resolve = |p: std::path::PathBuf| {
+                if p.as_os_str() == "default" { install::copilot_hook_path().unwrap_or(p) } else { p }
+            };
+            if let Some(path) = inst.map(resolve) {
+                install::set_file(&path, &file, true)?;
+                println!("installed copilot hooks at {}", path.display());
+            } else if let Some(path) = uninstall.map(resolve) {
+                install::set_file(&path, &file, false)?;
+                println!("removed copilot hooks from {}", path.display());
+            } else {
+                print!("{file}");
+            }
+            Ok(())
+        }
         Cmd::Hooks { agent, install: inst, uninstall } => {
             let (hooks, slug) = match agent {
-                AgentArg::Opencode | AgentArg::Antigravity | AgentArg::Hermes => unreachable!("handled above"),
+                AgentArg::Opencode | AgentArg::Copilot | AgentArg::Antigravity | AgentArg::Hermes => unreachable!("handled above"),
                 AgentArg::Claude => (install::claude_hooks(&cli.addr), "claude"),
                 AgentArg::Codex => (install::codex_hooks(&cli.addr), "codex"),
+                AgentArg::Cursor => (install::cursor_hooks(&cli.addr), "cursor"),
             };
             let marker = install::marker(&cli.addr, slug);
             if let Some(path) = inst {
@@ -245,6 +279,148 @@ fn api(addr: &str, method: &str, path: &str, body: Option<&str>) -> anyhow::Resu
     Ok(out.stdout)
 }
 
+fn test_hook_payload(cmd: &str) -> serde_json::Value {
+    let cwd = std::env::current_dir()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| "/tmp/winktower-test".into());
+    serde_json::json!({
+        "hook_event_name": "PermissionRequest",
+        "session_id": "winktower-test",
+        "cwd": cwd,
+        "tool_name": "Bash",
+        "tool_input": { "command": cmd, "description": "Simulated approval from `towerd test`" },
+    })
+}
+
+fn format_test_decision(reply: &serde_json::Value) -> String {
+    let d = &reply["hookSpecificOutput"]["decision"];
+    match d["behavior"].as_str() {
+        Some("allow") => "Allowed!".into(),
+        Some("deny") => match d["message"].as_str().filter(|m| !m.is_empty()) {
+            Some(msg) => format!("Denied (reason: {msg})"),
+            None => "Denied.".into(),
+        },
+        _ => "Fell back to ask (answered in agent or timed out).".into(),
+    }
+}
+
+fn test_approval(addr: &str, agent: &str, cmd: &str) -> anyhow::Result<()> {
+    let payload = test_hook_payload(cmd).to_string();
+    println!("Sending simulated approval ({agent}): {cmd}");
+    println!("Waiting for Allow/Deny from the menu bar, iOS app, or Browser PWA…");
+    let out = Command::new("curl")
+        .args([
+            "-sS",
+            "--max-time",
+            "600",
+            "-X",
+            "POST",
+            "-H",
+            "Content-Type: application/json",
+            "-d",
+            &payload,
+        ])
+        .arg(format!("http://{addr}/hooks/{agent}"))
+        .output()
+        .context("running curl")?;
+    anyhow::ensure!(out.status.success(), "the daemon didn't answer at {addr}: is `towerd serve` running?");
+    let reply: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
+    println!("{}", format_test_decision(&reply));
+    Ok(())
+}
+
+fn doctor(addr: &str) -> anyhow::Result<()> {
+    use tower_core::tailnet::{self, Tailnet};
+
+    println!("Winktower doctor ({addr})");
+    println!();
+
+    // 1. Daemon reachability + transport info.
+    let health = Command::new("curl")
+        .args(["-sf", "--max-time", "2", &format!("http://{addr}/health")])
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if health {
+        println!("  ✓ Daemon        reachable at http://{addr}");
+    } else {
+        println!("  ✗ Daemon        not reachable (start with `towerd serve` or systemd)");
+    }
+
+    if let Ok(raw) = api(addr, "GET", "/api/info", None) {
+        if let Ok(info) = serde_json::from_slice::<serde_json::Value>(&raw) {
+            if let Some(lan) = info["lan"].as_str() {
+                let fp = info["fp"].as_str().unwrap_or("");
+                let short_fp = if fp.len() >= 12 { format!(" (fp {}…)", &fp[..12]) } else { String::new() };
+                println!("  ✓ Local Wi-Fi   {lan}{short_fp}");
+            } else if info["lan_enabled"] == true {
+                println!("  ! Local Wi-Fi   enabled, no LAN IP detected");
+            } else {
+                println!("  - Local Wi-Fi   disabled (--no-lan)");
+            }
+        }
+    }
+
+    match tailnet::check_addr(addr) {
+        Tailnet::Ready { url } => println!("  ✓ Tailscale     {url}"),
+        Tailnet::Public => println!("  ! Tailscale     EXPOSED via Funnel (`tailscale funnel reset`)"),
+        Tailnet::Unshared => println!("  - Tailscale     installed, run `tailscale serve --bg http://{addr}`"),
+        Tailnet::Off => println!("  - Tailscale     stopped"),
+        Tailnet::SignedOut => println!("  - Tailscale     signed out"),
+        Tailnet::Taken => println!("  ! Tailscale     serving another app on port 443"),
+        Tailnet::Missing => println!("  - Tailscale     not installed (optional for remote access)"),
+        Tailnet::Checking => println!("  - Tailscale     checking…"),
+    }
+
+    // 2. Paired devices.
+    if let Ok(raw) = api(addr, "GET", "/api/devices", None) {
+        if let Ok(list) = serde_json::from_slice::<Vec<serde_json::Value>>(&raw) {
+            let active = list.iter().filter(|d| d["revoked"] != true).count();
+            let revoked = list.len() - active;
+            println!("  {} Devices       {active} active, {revoked} revoked", if active > 0 { "✓" } else { "-" });
+        }
+    }
+
+    // 3. Connected agent hooks.
+    println!();
+    println!("Agents:");
+    for st in install::status_all(addr) {
+        let (mark, detail) = match (st.installed, st.untrusted) {
+            (true, true) => ("!", "connected (trust once inside Codex)"),
+            (true, false) => ("✓", "connected"),
+            (false, _) => ("-", "not connected"),
+        };
+        let path = st.path.as_deref().map(|p| p.display().to_string()).unwrap_or_default();
+        println!("  {mark} {:<13} {detail:<38} {path}", st.agent.label());
+    }
+
+    // 4. Linux systemd user service & linger check.
+    #[cfg(target_os = "linux")]
+    {
+        println!();
+        println!("Systemd (user):");
+        let active = Command::new("systemctl")
+            .args(["--user", "is-active", "--quiet", "towerd"])
+            .status()
+            .is_ok_and(|s| s.success());
+        println!("  {} Service       {}", if active { "✓" } else { "-" }, if active { "active" } else { "inactive" });
+        if let Ok(user) = std::env::var("USER") {
+            let linger = Command::new("loginctl")
+                .args(["show-user", &user, "-p", "Linger", "--value"])
+                .output()
+                .ok()
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+                .unwrap_or_default();
+            println!(
+                "  {} Linger        {}",
+                if linger == "yes" { "✓" } else { "-" },
+                if linger == "yes" { "enabled" } else { "disabled (`loginctl enable-linger $USER`)" }
+            );
+        }
+    }
+
+    Ok(())
+}
+
 fn list_devices(addr: &str) -> anyhow::Result<()> {
     let out = api(addr, "GET", "/api/devices", None)?;
     let devices: Vec<serde_json::Value> = serde_json::from_slice(&out)?;
@@ -274,6 +450,8 @@ impl AgentArg {
             AgentArg::Claude => Agent::ClaudeCode,
             AgentArg::Codex => Agent::Codex,
             AgentArg::Opencode => Agent::OpenCode,
+            AgentArg::Cursor => Agent::Cursor,
+            AgentArg::Copilot => Agent::Copilot,
             AgentArg::Antigravity => Agent::Antigravity,
             AgentArg::Hermes => Agent::Hermes,
         }
@@ -477,5 +655,23 @@ mod tests {
     fn render_qr_emits_unicode_blocks() {
         let out = render_qr("https://vps.ts.net/pair?tok=abc&name=vps").unwrap();
         assert!(out.contains('▀') || out.contains('▄') || out.contains('█'));
+    }
+
+    #[test]
+    fn test_payload_and_decision_formatting() {
+        let p = test_hook_payload("rm -rf ./build");
+        assert_eq!(p["hook_event_name"], "PermissionRequest");
+        assert_eq!(p["tool_name"], "Bash");
+        assert_eq!(p["tool_input"]["command"], "rm -rf ./build");
+
+        assert_eq!(
+            format_test_decision(&serde_json::json!({ "hookSpecificOutput": { "decision": { "behavior": "allow" } } })),
+            "Allowed!"
+        );
+        assert_eq!(
+            format_test_decision(&serde_json::json!({ "hookSpecificOutput": { "decision": { "behavior": "deny", "message": "Dry run only" } } })),
+            "Denied (reason: Dry run only)"
+        );
+        assert!(format_test_decision(&serde_json::json!({})).contains("ask"));
     }
 }

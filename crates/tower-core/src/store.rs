@@ -193,6 +193,8 @@ impl Store {
             return None;
         };
         let (tx, rx) = oneshot::channel();
+        let clean_summary = visible(summary);
+        let risk = classify_risk(&clean_summary);
         let mut approval = Approval {
             always_label: None,
             id: Uuid::new_v4(),
@@ -200,10 +202,11 @@ impl Store {
             agent: ev.agent,
             project: project_name(ev.cwd.as_deref()),
             tool_name: tool.clone(),
-            summary: visible(summary),
+            summary: clean_summary,
             tool_input: input.clone(),
             created_at: Utc::now(),
             suggestions: suggestions.clone(),
+            risk,
         };
         // Approving a plan can't carry a standing rule as well.
         if approval.tool_label() == "plan" {

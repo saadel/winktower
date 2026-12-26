@@ -11,10 +11,12 @@ use serde_json::{json, Map, Value};
 use crate::model::Agent;
 
 /// Agents offered by one-click Connect (Mac Settings and `towerd connect`).
-pub const CONNECTABLE: [Agent; 5] = [
+pub const CONNECTABLE: [Agent; 7] = [
     Agent::ClaudeCode,
     Agent::Codex,
     Agent::OpenCode,
+    Agent::Cursor,
+    Agent::Copilot,
     Agent::Antigravity,
     Agent::Hermes,
 ];
@@ -28,17 +30,23 @@ pub struct AgentStatus {
     pub untrusted: bool,
 }
 
+/// User home directory across Unix (`$HOME`) and Windows (`%USERPROFILE%`).
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+}
+
 /// The user-wide config file or plugin directory Connect writes for `agent`.
 pub fn config_path(agent: Agent) -> Option<PathBuf> {
-    let home = || std::env::var_os("HOME").map(PathBuf::from);
     match agent {
         Agent::OpenCode => opencode_plugin_path(),
         Agent::Copilot => copilot_hook_path(),
         Agent::Codex => codex_hook_path(),
-        Agent::Cursor => home().map(|h| h.join(".cursor/hooks.json")),
-        Agent::Antigravity => home().map(|h| h.join(".gemini/config/hooks.json")),
+        Agent::Cursor => home_dir().map(|h| h.join(".cursor/hooks.json")),
+        Agent::Antigravity => home_dir().map(|h| h.join(".gemini/config/hooks.json")),
         Agent::Hermes => hermes_plugin_dir(),
-        _ => home().map(|h| h.join(".claude/settings.json")),
+        _ => home_dir().map(|h| h.join(".claude/settings.json")),
     }
 }
 
@@ -147,7 +155,7 @@ pub fn codex_hooks(addr: &str) -> Value {
 pub fn codex_hook_path() -> Option<std::path::PathBuf> {
     let home = std::env::var_os("CODEX_HOME")
         .map(std::path::PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".codex")))?;
+        .or_else(|| home_dir().map(|h| h.join(".codex")))?;
     Some(home.join("hooks.json"))
 }
 
@@ -172,31 +180,57 @@ fn curl_hook(addr: &str, slug: &str, fallback: &str) -> String {
     )
 }
 
-/// `hooks` object for Cursor's `~/.cursor/hooks.json`: shell and MCP calls only. `failClosed`
-/// blocks on a crash instead of running the command; Winktower down still means `ask`.
+/// `hooks` object for Cursor's `~/.cursor/hooks.json`: shell and MCP calls plus session
+/// lifecycle events. `failClosed` blocks on a crash instead of running the command; Winktower
+/// down still means `ask`.
 pub fn cursor_hooks(addr: &str) -> Value {
-    let entry = json!([{ "command": curl_hook(addr, "cursor", r#"{"permission":"ask"}"#), "timeout": 600, "failClosed": true }]);
-    json!({ "beforeShellExecution": entry, "beforeMCPExecution": entry })
+    let gate = json!([{ "command": curl_hook(addr, "cursor", r#"{"permission":"ask"}"#), "timeout": 600, "failClosed": true }]);
+    let info = json!([{ "command": curl_hook_short(addr, "cursor", "{}"), "timeout": 5 }]);
+    json!({
+        "beforeShellExecution": gate,
+        "beforeMCPExecution": gate,
+        "sessionStart": info,
+        "beforeSubmitPrompt": info,
+        "stop": info,
+    })
 }
 
-/// Copilot's whole hook file (`~/.copilot/hooks/agent-tower.json`). Claude-format `PreToolUse`
-/// for tools that change things; reads and searches are left to Copilot.
+fn curl_hook_short(addr: &str, slug: &str, fallback: &str) -> String {
+    format!(
+        "curl -sf --max-time 5 -X POST -H 'Content-Type: application/json' \
+         --data-binary @- http://{addr}/hooks/{slug} || echo '{fallback}'"
+    )
+}
+
+/// Copilot CLI drop-in hook file (`${COPILOT_HOME:-~/.copilot}/hooks/winktower.json`).
+/// Uses camelCase lifecycle events (`preToolUse`, `postToolUse`, `sessionStart`, `sessionEnd`,
+/// `userPromptSubmitted`) so Copilot CLI tracks sessions and asks Winktower on tool use.
 pub fn copilot_hook_file(addr: &str) -> String {
-    let doc = json!({ "version": 1, "hooks": { "PreToolUse": [{
-        "type": "command",
-        "matcher": "Bash|Write|Edit|WebFetch",
-        "bash": curl_hook(addr, "copilot", "{}"),
-        "timeoutSec": 600,
-    }] } });
+    let info = json!([{ "type": "command", "bash": curl_hook_short(addr, "copilot", "{}"), "timeoutSec": 5 }]);
+    let doc = json!({
+        "version": 1,
+        "hooks": {
+            "preToolUse": [{
+                "type": "command",
+                "matcher": "Bash|Write|Edit|WebFetch",
+                "bash": curl_hook(addr, "copilot", "{}"),
+                "timeoutSec": 600,
+            }],
+            "postToolUse": info,
+            "sessionStart": info,
+            "sessionEnd": info,
+            "userPromptSubmitted": info,
+        }
+    });
     serde_json::to_string_pretty(&doc).unwrap() + "\n"
 }
 
-/// Where Copilot loads user hooks from (`$COPILOT_HOME/hooks`, default `~/.copilot/hooks`).
+/// Where Copilot loads user hooks from (`$COPILOT_HOME/hooks/winktower.json`, default `~/.copilot/hooks/winktower.json`).
 pub fn copilot_hook_path() -> Option<std::path::PathBuf> {
     let home = std::env::var_os("COPILOT_HOME")
         .map(std::path::PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".copilot")))?;
-    Some(home.join("hooks/agent-tower.json"))
+        .or_else(|| home_dir().map(|h| h.join(".copilot")))?;
+    Some(home.join("hooks/winktower.json"))
 }
 
 /// Antigravity's `hooks.json` maps hook names to events; ours is the `agent-tower` entry.
@@ -273,7 +307,8 @@ pub fn opencode_plugin(addr: &str) -> String {
 pub fn opencode_plugin_path() -> Option<std::path::PathBuf> {
     let config = std::env::var_os("XDG_CONFIG_HOME")
         .map(std::path::PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))?;
+        .or_else(|| if cfg!(windows) { std::env::var_os("APPDATA").map(std::path::PathBuf::from) } else { None })
+        .or_else(|| home_dir().map(|h| h.join(".config")))?;
     Some(config.join("opencode/plugins/agent-tower.js"))
 }
 
@@ -298,7 +333,7 @@ pub fn hermes_plugin(addr: &str) -> String {
 pub fn hermes_plugin_dir() -> Option<std::path::PathBuf> {
     let home = std::env::var_os("HERMES_HOME")
         .map(std::path::PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".hermes")))?;
+        .or_else(|| home_dir().map(|h| h.join(".hermes")))?;
     Some(home.join("plugins/agent-tower"))
 }
 
@@ -324,8 +359,8 @@ pub fn set_hermes_plugin(dir: &Path, addr: &str, on: bool) -> anyhow::Result<()>
 }
 
 fn run_hermes_plugins(args: &[&str]) {
-    let bin = std::env::var_os("HOME")
-        .map(|h| std::path::PathBuf::from(h).join(".local/bin/hermes"))
+    let bin = home_dir()
+        .map(|h| h.join(".local/bin/hermes"))
         .filter(|p| p.exists())
         .unwrap_or_else(|| std::path::PathBuf::from("hermes"));
     let _ = std::process::Command::new(bin).arg("plugins").args(args).status();
@@ -439,7 +474,7 @@ mod tests {
         assert!(!trust(1, "enabled = false"));
 
         let copilot: Value = serde_json::from_str(&copilot_hook_file(addr)).unwrap();
-        assert!(copilot["hooks"]["PreToolUse"][0]["bash"].as_str().unwrap().contains(&marker(addr, "copilot")));
+        assert!(copilot["hooks"]["preToolUse"][0]["bash"].as_str().unwrap().contains(&marker(addr, "copilot")));
         assert!(opencode_plugin("127.0.0.1:48000").contains("http://127.0.0.1:48000/hooks/opencode"));
 
         let hermes = dir.join("hermes/plugins/agent-tower");
@@ -514,6 +549,33 @@ mod tests {
         assert!(is_untrusted(Agent::Codex, &codex, addr));
         set_connected(Agent::Codex, &codex, addr, false).unwrap();
         assert!(!is_connected(Agent::Codex, &codex, addr));
+
+        // Cursor: merges cleanly with existing user hooks and includes lifecycle events.
+        let cursor = dir.join("cursor/hooks.json");
+        std::fs::create_dir_all(cursor.parent().unwrap()).unwrap();
+        std::fs::write(&cursor, r#"{"version":1,"hooks":{"beforeShellExecution":[{"command":"./user.sh"}]}}"#).unwrap();
+        set_connected(Agent::Cursor, &cursor, addr, true).unwrap();
+        set_connected(Agent::Cursor, &cursor, addr, true).unwrap();
+        assert!(is_connected(Agent::Cursor, &cursor, addr));
+        let doc = read_json(&cursor).unwrap();
+        assert_eq!(doc["hooks"]["beforeShellExecution"].as_array().unwrap().len(), 2);
+        assert!(doc["hooks"]["sessionStart"].is_array());
+        assert!(doc["hooks"]["stop"].is_array());
+        set_connected(Agent::Cursor, &cursor, addr, false).unwrap();
+        assert!(!is_connected(Agent::Cursor, &cursor, addr));
+        assert_eq!(read_json(&cursor).unwrap()["hooks"]["beforeShellExecution"][0]["command"], "./user.sh");
+
+        // Copilot CLI: drop-in winktower.json file with camelCase lifecycle hooks.
+        let copilot = dir.join("copilot/hooks/winktower.json");
+        set_connected(Agent::Copilot, &copilot, addr, true).unwrap();
+        assert!(is_connected(Agent::Copilot, &copilot, addr));
+        let cdoc = read_json(&copilot).unwrap();
+        assert_eq!(cdoc["version"], 1);
+        assert!(cdoc["hooks"]["preToolUse"].is_array());
+        assert!(cdoc["hooks"]["sessionStart"].is_array());
+        assert!(cdoc["hooks"]["userPromptSubmitted"].is_array());
+        set_connected(Agent::Copilot, &copilot, addr, false).unwrap();
+        assert!(!is_connected(Agent::Copilot, &copilot, addr));
 
         std::fs::remove_dir_all(dir).ok();
     }

@@ -21,6 +21,19 @@ pub const EPHEMERAL_TTL: Duration = Duration::from_secs(180);
 /// Wrong guesses before a code is thrown away.
 const MAX_ATTEMPTS: u8 = 5;
 
+/// Browser Web Push subscription (RFC 8030 / W3C Push API).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebPushSub {
+    pub endpoint: String,
+    pub keys: WebPushKeys,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebPushKeys {
+    pub p256dh: String,
+    pub auth: String,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 struct Device {
     id: Uuid,
@@ -31,6 +44,8 @@ struct Device {
     revoked: bool,
     #[serde(default)]
     push_token: Option<String>,
+    #[serde(default)]
+    web_push: Option<WebPushSub>,
     #[serde(default)]
     notify: Notify,
 }
@@ -219,6 +234,7 @@ impl Devices {
             last_seen_at: Some(Utc::now()),
             revoked: false,
             push_token: None,
+            web_push: None,
             notify: Notify::default(),
         });
         save(&inner);
@@ -248,6 +264,7 @@ impl Devices {
             last_seen_at: None,
             revoked: false,
             push_token: None,
+            web_push: None,
             notify: Notify::default(),
         });
         save(&inner);
@@ -295,7 +312,46 @@ impl Devices {
         self.update(id, |d| {
             d.revoked = true;
             d.push_token = None;
+            d.web_push = None;
         })
+    }
+
+    pub(crate) fn set_web_push(&self, id: Uuid, sub: Option<WebPushSub>) -> bool {
+        let mut inner = self.lock();
+        if let Some(ref s) = sub {
+            inner
+                .devices
+                .iter_mut()
+                .filter(|d| d.web_push.as_ref().is_some_and(|w| w.endpoint == s.endpoint))
+                .for_each(|d| d.web_push = None);
+        }
+        let Some(d) = inner.devices.iter_mut().find(|d| d.id == id && !d.revoked) else {
+            return false;
+        };
+        d.web_push = sub;
+        save(&inner);
+        true
+    }
+
+    /// Push service reported 404/410 for this subscription: prune it automatically.
+    pub(crate) fn drop_web_push(&self, endpoint: &str) {
+        let mut inner = self.lock();
+        inner
+            .devices
+            .iter_mut()
+            .filter(|d| d.web_push.as_ref().is_some_and(|w| w.endpoint == endpoint))
+            .for_each(|d| d.web_push = None);
+        save(&inner);
+    }
+
+    /// Browser Web Push subscriptions of devices that want this kind of news.
+    pub(crate) fn web_push_targets(&self, wants: impl Fn(&Notify) -> bool) -> Vec<WebPushSub> {
+        self.lock()
+            .devices
+            .iter()
+            .filter(|d| !d.revoked && wants(&d.notify))
+            .filter_map(|d| d.web_push.clone())
+            .collect()
     }
 
     pub(crate) fn set_push_token(&self, id: Uuid, token: Option<String>) -> bool {

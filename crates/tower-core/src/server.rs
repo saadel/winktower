@@ -39,7 +39,7 @@ use tokio_stream::wrappers::BroadcastStream;
 use uuid::Uuid;
 
 use crate::adapters;
-use crate::devices::{Notify, PairingError};
+use crate::devices::{Notify, PairingError, WebPushSub};
 use crate::model::{Agent, Decision, DeviceRef, HookKind, Snapshot, TowerEvent};
 use crate::pairing;
 use crate::push;
@@ -104,6 +104,9 @@ fn router_with_info(store: Arc<Store>, cfg: Config, info: Arc<std::sync::Mutex<S
     let state_ = AppState { store, cfg, info, last_request: Default::default() };
     Router::new()
         .route("/", get(web_ui))
+        .route("/manifest.webmanifest", get(web_manifest))
+        .route("/icon.svg", get(web_icon))
+        .route("/sw.js", get(service_worker))
         .route("/pair", get(web_pair_page))
         .route("/pair/web", post(web_pair_submit))
         .route("/health", get(|| async { "ok" }))
@@ -113,6 +116,8 @@ fn router_with_info(store: Arc<Store>, cfg: Config, info: Arc<std::sync::Mutex<S
         .route("/api/info", get(server_info))
         .route("/api/approvals/{id}", post(decide))
         .route("/api/events", get(events))
+        .route("/api/push/vapid-key", get(vapid_key))
+        .route("/api/push/subscribe", post(web_push_subscribe))
         .route("/api/debug/last-request", get(last_request))
         .route("/api/pair/request", post(pair_request))
         .route("/api/pair/ephemeral", post(pair_ephemeral))
@@ -289,7 +294,10 @@ fn cookie_token(headers: &HeaderMap) -> Option<&str> {
 
 /// What a paired device may call. Hooks and starting a pairing are for this computer only.
 fn remote_route(path: &str) -> bool {
-    matches!(path, "/" | "/health" | "/api/state" | "/api/events" | "/api/devices")
+    matches!(
+        path,
+        "/" | "/health" | "/api/state" | "/api/events" | "/api/devices" | "/api/push/vapid-key" | "/api/push/subscribe"
+    )
         || path.starts_with("/api/approvals/")
         || path.starts_with("/api/devices/")
 }
@@ -314,7 +322,7 @@ async fn authorize(State(app): State<AppState>, mut req: Request, next: Next) ->
         .and_then(|h| h.strip_prefix("Bearer "))
         .map(str::trim)
         .or_else(|| cookie_token(req.headers()));
-    let caller = if matches!(path, "/api/pair" | "/pair/exchange" | "/pair" | "/pair/web") {
+    let caller = if matches!(path, "/api/pair" | "/pair/exchange" | "/pair" | "/pair/web" | "/manifest.webmanifest" | "/icon.svg" | "/sw.js") {
         Caller::Unpaired
     } else if local && (!path.starts_with("/api/") || token.is_some_and(|t| app.store.devices.is_local_token(t))) {
         Caller::Local
@@ -354,6 +362,67 @@ fn unpaired_html(msg: &str) -> String {
 
 async fn web_ui() -> Html<&'static str> {
     Html(WEB_UI_HTML)
+}
+
+async fn web_manifest() -> Response {
+    const MANIFEST: &str = r##"{"name":"Winktower","short_name":"Winktower","start_url":"/","display":"standalone","background_color":"#111113","theme_color":"#111113","icons":[{"src":"/icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"}]}"##;
+    ([(header::CONTENT_TYPE, "application/manifest+json")], MANIFEST).into_response()
+}
+
+async fn web_icon() -> Response {
+    const ICON_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><rect width="128" height="128" rx="28" fill="#111113"/><rect x="28" y="34" width="72" height="54" rx="16" fill="#22c55e"/><circle cx="50" cy="61" r="7" fill="#052e16"/><path d="M70 61c4-6 12-6 16 0" fill="none" stroke="#052e16" stroke-width="6" stroke-linecap="round"/><rect x="58" y="88" width="12" height="18" rx="4" fill="#22c55e"/></svg>"##;
+    ([(header::CONTENT_TYPE, "image/svg+xml")], ICON_SVG).into_response()
+}
+
+async fn service_worker() -> Response {
+    const SW: &str = r#"self.addEventListener('push', (e) => {
+  let data = { title: 'Winktower', body: 'Agent waiting for approval.', url: '/' };
+  try { if (e.data) data = Object.assign(data, e.data.json()); } catch {}
+  e.waitUntil(self.registration.showNotification(data.title, {
+    body: data.body,
+    icon: '/icon.svg',
+    badge: '/icon.svg',
+    data: { url: data.url || '/' },
+  }));
+});
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const target = (e.notification.data && e.notification.data.url) || '/';
+  e.waitUntil(clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+    for (const c of list) {
+      if ('focus' in c) return c.focus();
+    }
+    return clients.openWindow(target);
+  }));
+});
+"#;
+    ([(header::CONTENT_TYPE, "application/javascript")], SW).into_response()
+}
+
+async fn vapid_key(State(app): State<AppState>) -> Response {
+    let dir = app.cfg.tls_dir.clone().unwrap_or_else(crate::data_dir);
+    match push::load_or_generate_vapid_pem(&dir).and_then(|pem| push::vapid_public_key_b64(&pem)) {
+        Ok(key) => Json(json!({ "public_key": key })).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+async fn web_push_subscribe(
+    State(app): State<AppState>,
+    Extension(caller): Extension<Caller>,
+    Json(sub): Json<WebPushSub>,
+) -> StatusCode {
+    let Caller::Device(d) = caller else {
+        return StatusCode::FORBIDDEN;
+    };
+    if !sub.endpoint.starts_with("https://") || sub.keys.p256dh.is_empty() || sub.keys.auth.is_empty() {
+        return StatusCode::BAD_REQUEST;
+    }
+    if app.store.devices.set_web_push(d.id, Some(sub)) {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::NOT_FOUND
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -1266,5 +1335,33 @@ mod tests {
         assert_eq!(status(&app, authed("GET", "/")).await, StatusCode::OK);
         assert_eq!(status(&app, authed("GET", "/api/state")).await, StatusCode::OK);
         assert_eq!(status(&app, authed("POST", "/api/pair/ephemeral")).await, StatusCode::FORBIDDEN);
+
+        // PWA manifest, icon & service worker are accessible without auth so Add to Home Screen works.
+        let m_req = Request::builder().method("GET").uri("/manifest.webmanifest").header(header::HOST, "192.168.1.42:47822").body(Body::empty()).unwrap();
+        assert_eq!(status(&app, m_req).await, StatusCode::OK);
+        let i_req = Request::builder().method("GET").uri("/icon.svg").header(header::HOST, "192.168.1.42:47822").body(Body::empty()).unwrap();
+        assert_eq!(status(&app, i_req).await, StatusCode::OK);
+        let sw_req = Request::builder().method("GET").uri("/sw.js").header(header::HOST, "192.168.1.42:47822").body(Body::empty()).unwrap();
+        assert_eq!(status(&app, sw_req).await, StatusCode::OK);
+
+        // Web Push VAPID key & subscribe endpoints require auth and persist on the device.
+        let unauth_vk = Request::builder().method("GET").uri("/api/push/vapid-key").header(header::HOST, "192.168.1.42:47822").body(Body::empty()).unwrap();
+        assert_eq!(status(&app, unauth_vk).await, StatusCode::UNAUTHORIZED);
+
+        let vk_resp = app.clone().oneshot(authed("GET", "/api/push/vapid-key")).await.unwrap();
+        assert_eq!(vk_resp.status(), StatusCode::OK);
+        let vk_json = body_json(vk_resp).await;
+        assert!(!vk_json["public_key"].as_str().unwrap().is_empty());
+
+        let sub_req = Request::builder()
+            .method("POST")
+            .uri("/api/push/subscribe")
+            .header(header::HOST, "192.168.1.42:47822")
+            .header(header::COOKIE, &cookie_pair)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"endpoint":"https://fcm.googleapis.com/fcm/send/test","keys":{"p256dh":"abc","auth":"def"}}"#))
+            .unwrap();
+        assert_eq!(status(&app, sub_req).await, StatusCode::NO_CONTENT);
+        assert_eq!(store.devices.web_push_targets(|_| true).len(), 1);
     }
 }

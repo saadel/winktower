@@ -281,6 +281,13 @@ pub fn host_display_name() -> String {
             return clean_host_name(&s);
         }
     }
+    #[cfg(target_os = "windows")]
+    if let Ok(s) = std::env::var("COMPUTERNAME") {
+        if !s.trim().is_empty() {
+            return clean_host_name(&s);
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
     if let Ok(out) = Command::new("hostname").arg("-s").output() {
         let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
         if !s.is_empty() {

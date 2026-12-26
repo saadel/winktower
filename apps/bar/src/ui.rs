@@ -399,6 +399,10 @@ fn approval_card(s: &Bar, a: &Approval, first: bool, p: &Palette) -> El {
                 .w_full().px(8.0).py(7.0).radius(6.0).fill(p.code).border(1.0, p.border)
                 .on_edit(|s: &mut Bar| &mut s.deny_draft.as_mut().expect("draft open").1)
                 .on_submit(|s: &mut Bar, _| s.send_deny()))
+            .child(row().w_full().gap(4.0).wrap().center_y()
+                .child(quick_deny_chip(id, "Explain first", p))
+                .child(quick_deny_chip(id, "Dry run only", p))
+                .child(quick_deny_chip(id, "Ask before editing", p)))
             .child(row().w_full().gap(6.0).center_y()
                 .child(text("↵ deny · esc cancel").font(type_::LABEL).color(p.dim))
                 .child(spacer())
@@ -426,22 +430,50 @@ fn approval_card(s: &Bar, a: &Approval, first: bool, p: &Palette) -> El {
         }
     };
 
+    let mut meta = row().h(META_H).gap(6.0).center_y()
+        .child(icons::logo_el(a.agent, 13.0, p.amber))
+        .child(text(a.project.clone()).font(type_::LABEL).color(p.text))
+        .child(text(format!("{agent} {}", a.headline())).font(type_::LABEL).color(p.dim).truncate())
+        .child(spacer());
+    match a.risk {
+        tower_core::model::Risk::High => {
+            meta = meta.child(
+                el().px(6.0).py(2.0).radius(99.0).fill(p.red.alpha(0.14))
+                    .child(text("High risk").font(type_::LABEL).color(p.red)),
+            );
+        }
+        tower_core::model::Risk::Medium => {
+            meta = meta.child(
+                el().px(6.0).py(2.0).radius(99.0).fill(p.amber.alpha(0.14))
+                    .child(text("Medium").font(type_::LABEL).color(p.amber)),
+            );
+        }
+        tower_core::model::Risk::Normal => {}
+    }
+    meta = meta
+        .child(text(ago(a.created_at)).font(type_::LABEL).color(p.dim))
+        .child(el().key(format!("ask-{id}")).role("button").label(format!("Ask in {agent}")).focusable(true)
+            .help(format!("Hand back: answer in {agent} itself"))
+            .size(20.0, 20.0).radius(5.0).center().hover_fill(p.hover)
+            .child(icon(&icons::RETURN, 12.0).color(p.dim))
+            .on_press(move |s: &mut Bar| { s.store.decide(id, Decision::Ask); }));
+
     col().key(format!("approval-{id}")).w_full().px(CARD_PAD).py(CARD_PAD).gap(GAP).radius(10.0)
         .fill(p.card).border(1.0, p.border)
         .transition(Transition::offset(0.0, -6.0).combined(Transition::opacity()))
-        .child(row().h(META_H).gap(6.0).center_y()
-            .child(icons::logo_el(a.agent, 13.0, p.amber))
-            .child(text(a.project.clone()).font(type_::LABEL).color(p.text))
-            .child(text(format!("{agent} {}", a.headline())).font(type_::LABEL).color(p.dim).truncate())
-            .child(spacer())
-            .child(text(ago(a.created_at)).font(type_::LABEL).color(p.dim))
-            .child(el().key(format!("ask-{id}")).role("button").label(format!("Ask in {agent}")).focusable(true)
-                .help(format!("Hand back: answer in {agent} itself"))
-                .size(20.0, 20.0).radius(5.0).center().hover_fill(p.hover)
-                .child(icon(&icons::RETURN, 12.0).color(p.dim))
-                .on_press(move |s: &mut Bar| { s.store.decide(id, Decision::Ask); })))
+        .child(meta)
         .child(if questions.is_empty() { request_text(s, a, first, p) } else { question_list(s, id, &questions, p) })
         .child(actions)
+}
+
+fn quick_deny_chip(id: uuid::Uuid, reason: &'static str, p: &Palette) -> El {
+    el().key(format!("chip-{id}-{reason}")).role("button").label(reason).focusable(true)
+        .px(8.0).py(3.0).radius(99.0).fill(p.code).hover_fill(p.hover).border(1.0, p.border)
+        .child(text(reason).font(type_::LABEL).color(p.dim))
+        .on_press(move |s: &mut Bar| {
+            s.deny_draft = None;
+            s.store.decide(id, Decision::Deny { message: Some(reason.into()) });
+        })
 }
 
 /// Claude's questions, each with its options to pick from.
@@ -731,6 +763,7 @@ pub fn demo(with_approvals: bool) -> Snapshot {
         id: uuid::Uuid::new_v4(), session_key: key.into(), agent, project: project.into(),
         tool_name: tool.into(), summary: summary.into(), tool_input: serde_json::Value::Null,
         created_at: now - Duration::seconds(secs), suggestions: Vec::new(), always_label: None,
+        risk: tower_core::model::classify_risk(summary),
     };
     let done = |a: Approval, outcome, mins| HistoryEntry { approval: a, outcome, closed_at: now - Duration::minutes(mins), answered_by: None };
     let mut snap = Snapshot {

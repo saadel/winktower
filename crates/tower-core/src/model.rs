@@ -107,6 +107,64 @@ pub struct Session {
 }
 
 /// A permission request held open until a human (or a timeout) decides.
+/// Rough risk level shown as a subtle badge so dangerous commands stand out immediately.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Risk {
+    #[default]
+    Normal,
+    Medium,
+    High,
+}
+
+/// Classify a command/request summary for visual triage (never blocks or auto-approves).
+pub fn classify_risk(text: &str) -> Risk {
+    let s = text.to_ascii_lowercase();
+    const HIGH: &[&str] = &[
+        "rm -rf",
+        "rm -fr",
+        "rm -r ",
+        "sudo ",
+        "git push --force",
+        "git push -f",
+        "git reset --hard",
+        "drop table",
+        "truncate table",
+        "delete from ",
+        ".env",
+        "/.ssh",
+        "~/.ssh",
+        "/etc/",
+        "chmod 777",
+        "mkfs",
+        "dd if=",
+    ];
+    if HIGH.iter().any(|p| s.contains(p)) {
+        return Risk::High;
+    }
+    const MEDIUM: &[&str] = &[
+        "curl ",
+        "wget ",
+        "npm install",
+        "npm i ",
+        "npm ci",
+        "pnpm add",
+        "yarn add",
+        "pip install",
+        "cargo install",
+        "brew install",
+        "apt install",
+        "apt-get install",
+        "docker ",
+        "git push",
+        "ssh ",
+    ];
+    if MEDIUM.iter().any(|p| s.contains(p)) {
+        return Risk::Medium;
+    }
+    Risk::Normal
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Approval {
     pub id: Uuid,
@@ -125,6 +183,9 @@ pub struct Approval {
     /// [`Approval::always_label`], sent along so remote UIs don't parse suggestions.
     #[serde(default)]
     pub always_label: Option<String>,
+    /// Triage hint computed from the request summary.
+    #[serde(default)]
+    pub risk: Risk,
 }
 
 /// One question of Claude Code's `AskUserQuestion`.
@@ -457,7 +518,7 @@ mod tests {
             Approval {
                 id: Uuid::nil(), session_key: String::new(), agent: Agent::ClaudeCode, project: String::new(),
                 tool_name: tool.into(), summary: crate::adapters::summarize(tool, &input), tool_input: input,
-                created_at: Utc::now(), suggestions: Vec::new(), always_label: None,
+                created_at: Utc::now(), suggestions: Vec::new(), always_label: None, risk: Risk::Normal,
             }
             .fits_notification()
         };
@@ -467,5 +528,20 @@ mod tests {
         assert!(!fits("Bash", json!({ "command": "echo hi\n\n\nrm -rf ~" })));
         assert!(!fits("Bash", json!({ "command": "ls \u{202e}x" })));
         assert!(!fits("Write", json!({ "file_path": "/a", "content": "b" })));
+    }
+
+    #[test]
+    fn risk_classifier_flags_dangerous_and_network_commands() {
+        assert_eq!(classify_risk("rm -rf ./build"), Risk::High);
+        assert_eq!(classify_risk("sudo systemctl restart nginx"), Risk::High);
+        assert_eq!(classify_risk("git push --force origin main"), Risk::High);
+        assert_eq!(classify_risk("DROP TABLE users;"), Risk::High);
+        assert_eq!(classify_risk("cat ~/.ssh/id_ed25519"), Risk::High);
+        assert_eq!(classify_risk("Read .env.production"), Risk::High);
+        assert_eq!(classify_risk("npm install zod"), Risk::Medium);
+        assert_eq!(classify_risk("curl https://example.com"), Risk::Medium);
+        assert_eq!(classify_risk("git push origin feat/ui"), Risk::Medium);
+        assert_eq!(classify_risk("cargo test --workspace"), Risk::Normal);
+        assert_eq!(classify_risk("Read src/main.rs"), Risk::Normal);
     }
 }

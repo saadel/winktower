@@ -4,6 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#111113">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Winktower">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon.svg">
 <title>Winktower</title>
 <style>
   :root {
@@ -44,6 +51,19 @@
   }
   main { max-width: 560px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
   header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .header-right { display: inline-flex; align-items: center; gap: 8px; }
+  .icon-btn {
+    flex: none;
+    min-width: 0;
+    padding: 6px 9px;
+    border-radius: 99px;
+    font-size: 13px;
+    line-height: 1;
+    color: var(--dim);
+    background: var(--card);
+    border: 1px solid var(--border);
+  }
+  .icon-btn.on { color: var(--text); }
   h1 { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -0.02em; }
   .status { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--dim); }
   .dot { width: 8px; height: 8px; border-radius: 99px; background: var(--dim); }
@@ -77,6 +97,21 @@
     border-radius: 99px;
     border: 1px solid var(--border);
     color: var(--dim);
+  }
+  .badge.high { color: var(--red); border-color: rgba(239, 68, 68, 0.4); background: rgba(239, 68, 68, 0.08); }
+  .badge.medium { color: var(--amber); border-color: rgba(245, 158, 11, 0.4); background: rgba(245, 158, 11, 0.08); }
+  .chips { display: none; flex-wrap: wrap; gap: 6px; }
+  .chips.open { display: flex; }
+  .chip {
+    flex: none;
+    min-width: 0;
+    padding: 6px 10px;
+    border-radius: 99px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--dim);
+    background: var(--mono-bg);
+    border: 1px solid var(--border);
   }
   pre {
     margin: 0;
@@ -137,7 +172,11 @@
 <main>
   <header>
     <h1>Winktower</h1>
-    <div class="status"><span id="dot" class="dot"></span><span id="status">Connecting…</span></div>
+    <div class="header-right">
+      <button id="push" type="button" class="icon-btn" aria-label="Enable push notifications" title="Push notifications" hidden>Push</button>
+      <button id="chime" type="button" class="icon-btn" aria-label="Toggle notification chime" title="Notification chime">🔕</button>
+      <div class="status"><span id="dot" class="dot"></span><span id="status">Connecting…</span></div>
+    </div>
   </header>
   <div id="banner" class="banner" hidden></div>
   <section>
@@ -155,6 +194,87 @@
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
   let rev = 0;
   let stopped = false;
+  let seenIds = null;
+  let soundOn = false;
+  let audioCtx = null;
+
+  try { soundOn = localStorage.getItem('wt_chime') === '1'; } catch {}
+  const syncChimeBtn = () => {
+    const btn = $('chime');
+    btn.textContent = soundOn ? '🔔' : '🔕';
+    btn.classList.toggle('on', soundOn);
+    btn.setAttribute('aria-pressed', String(soundOn));
+  };
+  const playChime = () => {
+    if (!soundOn) return;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      const now = audioCtx.currentTime;
+      for (const [freq, off] of [[660, 0], [880, 0.1]]) {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now + off);
+        gain.gain.setValueAtTime(0.0001, now + off);
+        gain.gain.exponentialRampToValueAtTime(0.08, now + off + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + off + 0.18);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now + off);
+        osc.stop(now + off + 0.2);
+      }
+    } catch {}
+  };
+  $('chime').onclick = () => {
+    soundOn = !soundOn;
+    try { localStorage.setItem('wt_chime', soundOn ? '1' : '0'); } catch {}
+    syncChimeBtn();
+    if (soundOn) playChime();
+  };
+  syncChimeBtn();
+
+  const urlB64ToBytes = (b64) => {
+    const pad = '='.repeat((4 - (b64.length % 4)) % 4);
+    const bin = atob((b64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+    return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  };
+  const pushBtn = $('push');
+  if ('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window) {
+    pushBtn.hidden = false;
+    navigator.serviceWorker.register('/sw.js').then((reg) => {
+      reg.pushManager.getSubscription().then((sub) => {
+        if (sub) { pushBtn.textContent = 'Push on'; pushBtn.classList.add('on'); }
+      }).catch(() => {});
+      pushBtn.onclick = async () => {
+        pushBtn.disabled = true;
+        try {
+          const perm = await Notification.requestPermission();
+          if (perm !== 'granted') { showBanner('Notifications permission was denied.'); return; }
+          const vk = await fetch('/api/push/vapid-key').then((r) => r.json());
+          const sub = (await reg.pushManager.getSubscription()) || (await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlB64ToBytes(vk.public_key),
+          }));
+          const res = await fetch('/api/push/subscribe', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(sub.toJSON()),
+          });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          pushBtn.textContent = 'Push on';
+          pushBtn.classList.add('on');
+          showBanner('');
+        } catch (e) {
+          showBanner('Could not enable push notifications: ' + e.message);
+        } finally {
+          pushBtn.disabled = false;
+        }
+      };
+    }).catch(() => { pushBtn.hidden = true; });
+  }
 
   const setStatus = (cls, text) => { $('dot').className = 'dot ' + cls; $('status').textContent = text; };
   const showBanner = (msg) => { $('banner').hidden = !msg; $('banner').textContent = msg || ''; };
@@ -180,6 +300,9 @@
     if (typeof snap.rev === 'number') rev = snap.rev;
     const approvals = snap.approvals || [];
     const sessions = snap.sessions || [];
+    const nextIds = new Set(approvals.map((a) => a.id));
+    if (seenIds !== null && approvals.some((a) => !seenIds.has(a.id))) playChime();
+    seenIds = nextIds;
     $('approvals-title').textContent = approvals.length ? `Waiting (${approvals.length})` : 'Waiting';
 
     const aRoot = $('approvals');
@@ -191,8 +314,13 @@
         const card = document.createElement('div');
         card.className = 'card';
         const showDetail = a.detail && a.detail !== a.summary;
+        const riskBadge = a.risk === 'high'
+          ? '<span class="badge high">High risk</span>'
+          : a.risk === 'medium'
+            ? '<span class="badge medium">Medium</span>'
+            : '';
         card.innerHTML =
-          `<div class="meta"><span><strong>${esc(a.project)}</strong> · ${esc(a.agent)}</span><span class="badge">${esc(a.tool_name)}</span></div>` +
+          `<div class="meta"><span><strong>${esc(a.project)}</strong> · ${esc(a.agent)}</span><span style="display:inline-flex;gap:6px;align-items:center">${riskBadge}<span class="badge">${esc(a.tool_name)}</span></span></div>` +
           `<pre>${esc(a.summary)}</pre>` +
           (showDetail ? `<details><summary>Full request</summary><pre style="margin-top:8px">${esc(a.detail)}</pre></details>` : '') +
           `<div class="actions">` +
@@ -203,15 +331,25 @@
           `<form class="reason">` +
             `<input type="text" placeholder="Optional reason…" maxlength="200">` +
             `<button type="submit" class="deny" style="flex:0 0 auto">Send</button>` +
-          `</form>`;
+          `</form>` +
+          `<div class="chips">` +
+            `<button type="button" class="chip" data-reason="Explain first">Explain first</button>` +
+            `<button type="button" class="chip" data-reason="Dry run only">Dry run only</button>` +
+            `<button type="button" class="chip" data-reason="Ask before editing">Ask before editing</button>` +
+          `</div>`;
         card.querySelector('[data-act="allow"]').onclick = () => decide(a.id, { behavior: 'allow' }, card);
         const always = card.querySelector('[data-act="always"]');
         if (always) always.onclick = () => decide(a.id, { behavior: 'allow_always' }, card);
         const form = card.querySelector('form.reason');
+        const chips = card.querySelector('.chips');
         card.querySelector('[data-act="deny-toggle"]').onclick = () => {
-          form.classList.toggle('open');
-          if (form.classList.contains('open')) form.querySelector('input').focus();
+          const open = form.classList.toggle('open');
+          chips.classList.toggle('open', open);
+          if (open) form.querySelector('input').focus();
         };
+        card.querySelectorAll('.chip').forEach((chip) => {
+          chip.onclick = () => decide(a.id, { behavior: 'deny', message: chip.dataset.reason }, card);
+        });
         form.onsubmit = (e) => {
           e.preventDefault();
           const msg = form.querySelector('input').value.trim();

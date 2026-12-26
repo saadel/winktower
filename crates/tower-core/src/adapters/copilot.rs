@@ -16,17 +16,32 @@ impl Adapter for Copilot {
     }
 
     fn parse(&self, raw: &Value) -> Option<HookEvent> {
-        if raw.get("hook_event_name")?.as_str()? != "PreToolUse" {
-            return None;
-        }
-        let tool = raw.get("tool_name")?.as_str()?.to_owned();
-        let input = raw.get("tool_input").cloned().unwrap_or(Value::Null);
-        Some(HookEvent {
-            agent: Agent::Copilot,
-            session_id: raw.get("session_id")?.as_str()?.to_owned(),
-            cwd: raw.get("cwd").and_then(Value::as_str).map(str::to_owned),
-            kind: HookKind::PermissionRequest { summary: summarize(&tool, &input), tool, input, suggestions: Vec::new() },
-        })
+        let str_of = |k: &str| raw.get(k).and_then(Value::as_str);
+        let event = str_of("hook_event_name").or_else(|| str_of("event"))?;
+        let session_id = str_of("sessionId").or_else(|| str_of("session_id"))?.to_owned();
+        let cwd = str_of("cwd").map(str::to_owned);
+        let tool = str_of("toolName").or_else(|| str_of("tool_name")).map(str::to_owned);
+
+        let kind = match event {
+            "preToolUse" | "PreToolUse" => {
+                let tool = tool?;
+                let input = raw
+                    .get("toolArgs")
+                    .or_else(|| raw.get("tool_input"))
+                    .map(|v| match v {
+                        Value::String(s) => serde_json::from_str(s).unwrap_or_else(|_| v.clone()),
+                        other => other.clone(),
+                    })
+                    .unwrap_or(Value::Null);
+                HookKind::PermissionRequest { summary: summarize(&tool, &input), tool, input, suggestions: Vec::new() }
+            }
+            "postToolUse" | "PostToolUse" => HookKind::ToolEnd { tool: tool.unwrap_or_default() },
+            "sessionStart" | "SessionStart" => HookKind::SessionStart,
+            "userPromptSubmitted" | "UserPromptSubmit" => HookKind::Prompt,
+            "sessionEnd" | "SessionEnd" => HookKind::SessionEnd,
+            _ => return None,
+        };
+        Some(HookEvent { agent: Agent::Copilot, session_id, cwd, kind })
     }
 
     fn render_decision(&self, decision: &Decision) -> Value {
@@ -55,6 +70,32 @@ mod tests {
             Copilot.render_decision(&Decision::Deny { message: None })["permissionDecision"],
             "deny"
         );
+        assert_eq!(Copilot.render_decision(&Decision::Allow), json!({ "permissionDecision": "allow" }));
+        assert_eq!(
+            Copilot.render_decision(&Decision::Deny { message: Some("not safe".into()) }),
+            json!({
+                "permissionDecision": "deny",
+                "permissionDecisionReason": "not safe",
+            })
+        );
         assert_eq!(Copilot.render_decision(&Decision::Ask), json!({}));
+
+        // Copilot CLI camelCase schema (including stringified toolArgs).
+        let camel = json!({
+            "hook_event_name": "preToolUse",
+            "sessionId": "cli-1",
+            "cwd": "/repo",
+            "toolName": "Bash",
+            "toolArgs": "{\"command\":\"cargo test\"}"
+        });
+        let ev = Copilot.parse(&camel).unwrap();
+        assert_eq!(ev.session_key(), "copilot:cli-1");
+        assert!(matches!(ev.kind, HookKind::PermissionRequest { ref summary, .. } if summary == "cargo test"));
+
+        // Lifecycle events.
+        assert!(matches!(Copilot.parse(&json!({ "hook_event_name": "sessionStart", "sessionId": "cli-1" })).unwrap().kind, HookKind::SessionStart));
+        assert!(matches!(Copilot.parse(&json!({ "hook_event_name": "userPromptSubmitted", "sessionId": "cli-1" })).unwrap().kind, HookKind::Prompt));
+        assert!(matches!(Copilot.parse(&json!({ "hook_event_name": "postToolUse", "sessionId": "cli-1", "toolName": "Bash" })).unwrap().kind, HookKind::ToolEnd { .. }));
+        assert!(matches!(Copilot.parse(&json!({ "hook_event_name": "sessionEnd", "sessionId": "cli-1" })).unwrap().kind, HookKind::SessionEnd));
     }
 }

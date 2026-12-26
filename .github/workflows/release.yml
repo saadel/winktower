@@ -60,8 +60,24 @@ jobs:
           name: towerd-${{ matrix.arch }}
           path: towerd-linux-${{ matrix.arch }}.tar.gz
           retention-days: 1
+  towerd-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - shell: pwsh
+        run: |
+          cargo build --release --locked -p towerd
+          Compress-Archive -Path target/release/towerd.exe, LICENSE -DestinationPath towerd-windows-x86_64.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: towerd-windows
+          path: towerd-windows-x86_64.zip
+          retention-days: 1
   release:
-    needs: [build, towerd]
+    needs: [build, towerd, towerd-windows]
     runs-on: macos-latest
     permissions:
       contents: write
@@ -83,6 +99,9 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: towerd-arm64
+      - uses: actions/download-artifact@v8
+        with:
+          name: towerd-windows
       - run: |
           mkdir -p apps/bar/target/release
           tar -xzf app.tar.gz -C apps/bar/target/release
@@ -121,7 +140,8 @@ jobs:
             ${{ env.FILE }}
             towerd-linux-x86_64.tar.gz
             towerd-linux-arm64.tar.gz
-      - run: gh release create "$TAG" "$FILE" towerd-linux-x86_64.tar.gz towerd-linux-arm64.tar.gz --verify-tag --title "Winktower $TAG" --notes "Mac app (Apple silicon, notarized) and Linux \`towerd\` binaries (x86_64, arm64). Install with Homebrew or see the README."
+            towerd-windows-x86_64.zip
+      - run: gh release create "$TAG" "$FILE" towerd-linux-x86_64.tar.gz towerd-linux-arm64.tar.gz towerd-windows-x86_64.zip --verify-tag --title "Winktower $TAG" --notes "Mac app (Apple silicon, notarized), Linux \`towerd\` (x86_64, arm64), and Windows \`towerd\` (x86_64). Install with Homebrew or see the README."
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

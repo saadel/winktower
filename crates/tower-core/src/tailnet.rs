@@ -34,9 +34,19 @@ impl Tailnet {
 
 /// Apps launched from Finder have a bare PATH, so look in the usual places.
 fn cli() -> Option<&'static str> {
-    ["/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/usr/bin/tailscale"]
-        .into_iter()
-        .find(|p| Path::new(p).exists())
+    #[cfg(windows)]
+    const PATHS: &[&str] = &[
+        r"C:\Program Files\Tailscale\tailscale.exe",
+        r"C:\Program Files (x86)\Tailscale\tailscale.exe",
+    ];
+    #[cfg(not(windows))]
+    const PATHS: &[&str] = &[
+        "/usr/local/bin/tailscale",
+        "/opt/homebrew/bin/tailscale",
+        "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+        "/usr/bin/tailscale",
+    ];
+    PATHS.iter().copied().find(|p| Path::new(p).exists())
 }
 
 /// Ask Tailscale about [`crate::DEFAULT_ADDR`]. Can take seconds.
