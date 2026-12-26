@@ -229,17 +229,15 @@ pub fn phone_cut_off(s: &Bar) -> bool {
 
 pub fn refresh_agents(s: &mut Bar) {
     let before = std::mem::take(&mut s.prefs.agents);
-    s.prefs.agents = CONNECTABLE.iter().map(|&agent| {
-        let path = config_path(agent);
-        let installed = path.as_deref().is_some_and(|p| is_connected(agent, p));
-        s.store.set_agent_enabled(agent, installed);
-        let error = before.iter().find(|h| h.agent == agent).and_then(|h| h.error.clone());
-        AgentHook { agent, installed, untrusted: installed && untrusted(agent, path.as_deref()), path, error }
-    }).collect();
-}
-
-fn untrusted(agent: Agent, path: Option<&std::path::Path>) -> bool {
-    agent == Agent::Codex && path.is_some_and(|p| !install::codex_trusts(p, &marker(agent)))
+    let addr = tower_core::DEFAULT_ADDR;
+    s.prefs.agents = install::status_all(addr)
+        .into_iter()
+        .map(|st| {
+            s.store.set_agent_enabled(st.agent, st.installed);
+            let error = before.iter().find(|h| h.agent == st.agent).and_then(|h| h.error.clone());
+            AgentHook { agent: st.agent, installed: st.installed, untrusted: st.untrusted, path: st.path, error }
+        })
+        .collect();
 }
 
 /// When we last heard from an agent, this run or in history.
@@ -258,55 +256,15 @@ const CODEX_APP: &str = "/Applications/ChatGPT.app";
 /// Agents shown before "Show more". Connected ones always show.
 const AGENTS_SHOWN: usize = 3;
 
-/// Agents offered in Settings, the most common first. Adapters never tried with the real agent stay off.
-const CONNECTABLE: [Agent; 5] = [Agent::ClaudeCode, Agent::Codex, Agent::OpenCode, Agent::Antigravity, Agent::Hermes];
-
-/// The user-wide file Connect writes: settings we merge into, or a file that is wholly ours.
-fn config_path(agent: Agent) -> Option<PathBuf> {
-    let home = || std::env::var_os("HOME").map(PathBuf::from);
-    match agent {
-        Agent::OpenCode => install::opencode_plugin_path(),
-        Agent::Copilot => install::copilot_hook_path(),
-        Agent::Codex => install::codex_hook_path(),
-        Agent::Cursor => home().map(|h| h.join(".cursor/hooks.json")),
-        Agent::Antigravity => home().map(|h| h.join(".gemini/config/hooks.json")),
-        Agent::Hermes => install::hermes_plugin_dir(),
-        _ => home().map(|h| h.join(".claude/settings.json")),
-    }
-}
-
-fn marker(agent: Agent) -> String {
-    install::marker(tower_core::DEFAULT_ADDR, agent.slug())
-}
-
-fn is_connected(agent: Agent, path: &std::path::Path) -> bool {
-    match agent {
-        Agent::OpenCode | Agent::Copilot => path.exists(),
-        Agent::Hermes => path.join("__init__.py").exists(),
-        _ => install::is_installed(path, &marker(agent)),
-    }
-}
-
 fn set_connected(s: &mut Bar, agent: Agent, on: bool) {
     let Some(hook) = s.prefs.agents.iter_mut().find(|h| h.agent == agent) else { return };
     let Some(path) = hook.path.clone() else { return };
-    let result = match (agent, on) {
-        (Agent::OpenCode, on) => install::set_file(&path, install::OPENCODE_PLUGIN, on),
-        (Agent::Copilot, on) => install::set_file(&path, &install::copilot_hook_file(tower_core::DEFAULT_ADDR), on),
-        (Agent::Hermes, on) => install::set_hermes_plugin(&path, tower_core::DEFAULT_ADDR, on),
-        (Agent::Antigravity, on) => {
-            let hooks = on.then(|| install::antigravity_hooks(tower_core::DEFAULT_ADDR));
-            install::set_entry(&path, "agent-tower", hooks.as_ref())
-        }
-        (Agent::Codex, true) => install::install(&path, &install::codex_hooks(tower_core::DEFAULT_ADDR), &marker(agent)),
-        (Agent::Cursor, true) => install::install(&path, &install::cursor_hooks(tower_core::DEFAULT_ADDR), &marker(agent)),
-        (_, true) => install::install(&path, &install::claude_hooks(tower_core::DEFAULT_ADDR), &marker(agent)),
-        (_, false) => install::uninstall(&path, &marker(agent)),
-    };
+    let addr = tower_core::DEFAULT_ADDR;
+    let result = install::set_connected(agent, &path, addr, on);
     hook.error = result.err().map(|e| format!("{e:#}"));
-    hook.installed = is_connected(agent, &path);
+    hook.installed = install::is_connected(agent, &path, addr);
     s.store.set_agent_enabled(agent, hook.installed);
-    hook.untrusted = hook.installed && untrusted(agent, Some(&path));
+    hook.untrusted = hook.installed && install::is_untrusted(agent, &path, addr);
     s.prefs.all_agents = true; // disconnecting mustn't make the row vanish
 }
 

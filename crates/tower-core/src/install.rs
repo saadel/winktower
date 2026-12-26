@@ -3,10 +3,90 @@
 //! Every entry we write is recognizable by its URL containing `/hooks/<agent>`
 //! on our address, so `uninstall` removes exactly what we added.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use serde_json::{json, Map, Value};
+
+use crate::model::Agent;
+
+/// Agents offered by one-click Connect (Mac Settings and `towerd connect`).
+pub const CONNECTABLE: [Agent; 5] = [
+    Agent::ClaudeCode,
+    Agent::Codex,
+    Agent::OpenCode,
+    Agent::Antigravity,
+    Agent::Hermes,
+];
+
+/// Status of one agent's hook wiring.
+#[derive(Debug, Clone)]
+pub struct AgentStatus {
+    pub agent: Agent,
+    pub path: Option<PathBuf>,
+    pub installed: bool,
+    pub untrusted: bool,
+}
+
+/// The user-wide config file or plugin directory Connect writes for `agent`.
+pub fn config_path(agent: Agent) -> Option<PathBuf> {
+    let home = || std::env::var_os("HOME").map(PathBuf::from);
+    match agent {
+        Agent::OpenCode => opencode_plugin_path(),
+        Agent::Copilot => copilot_hook_path(),
+        Agent::Codex => codex_hook_path(),
+        Agent::Cursor => home().map(|h| h.join(".cursor/hooks.json")),
+        Agent::Antigravity => home().map(|h| h.join(".gemini/config/hooks.json")),
+        Agent::Hermes => hermes_plugin_dir(),
+        _ => home().map(|h| h.join(".claude/settings.json")),
+    }
+}
+
+/// True when `agent` is wired to `addr` at `path`.
+pub fn is_connected(agent: Agent, path: &Path, addr: &str) -> bool {
+    match agent {
+        Agent::OpenCode | Agent::Copilot => path.exists(),
+        Agent::Hermes => path.join("__init__.py").exists(),
+        _ => is_installed(path, &marker(addr, agent.slug())),
+    }
+}
+
+/// True when `agent` is installed at `path` but still needs manual trust (Codex).
+pub fn is_untrusted(agent: Agent, path: &Path, addr: &str) -> bool {
+    agent == Agent::Codex && !codex_trusts(path, &marker(addr, agent.slug()))
+}
+
+/// Connect (`on = true`) or disconnect (`on = false`) `agent` at `path`, targeting `addr`.
+/// Idempotent and preserves existing user settings.
+pub fn set_connected(agent: Agent, path: &Path, addr: &str, on: bool) -> anyhow::Result<()> {
+    let m = marker(addr, agent.slug());
+    match (agent, on) {
+        (Agent::OpenCode, on) => set_file(path, &opencode_plugin(addr), on),
+        (Agent::Copilot, on) => set_file(path, &copilot_hook_file(addr), on),
+        (Agent::Hermes, on) => set_hermes_plugin(path, addr, on),
+        (Agent::Antigravity, on) => {
+            let hooks = on.then(|| antigravity_hooks(addr));
+            set_entry(path, "agent-tower", hooks.as_ref())
+        }
+        (Agent::Codex, true) => install(path, &codex_hooks(addr), &m),
+        (Agent::Cursor, true) => install(path, &cursor_hooks(addr), &m),
+        (_, true) => install(path, &claude_hooks(addr), &m),
+        (_, false) => uninstall(path, &m),
+    }
+}
+
+/// Inspect connection status for all [`CONNECTABLE`] agents.
+pub fn status_all(addr: &str) -> Vec<AgentStatus> {
+    CONNECTABLE
+        .iter()
+        .map(|&agent| {
+            let path = config_path(agent);
+            let installed = path.as_deref().is_some_and(|p| is_connected(agent, p, addr));
+            let untrusted = installed && path.as_deref().is_some_and(|p| is_untrusted(agent, p, addr));
+            AgentStatus { agent, path, installed, untrusted }
+        })
+        .collect()
+}
 
 /// Claude Code events we subscribe to.
 const CLAUDE_EVENTS: &[&str] = &[
@@ -381,6 +461,60 @@ mod tests {
         uninstall(&cfg, &m).unwrap();
         assert_eq!(std::fs::read_to_string(bak_dir.join("settings.json.bak")).unwrap(), original);
         assert!(!bak_dir.join("settings.json.tmp").exists());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn connect_helper_is_idempotent_and_preserves_settings() {
+        let dir = std::env::temp_dir().join(format!("wt-connect-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let addr = "127.0.0.1:47821";
+
+        // Claude Code: preserves existing keys and stays single-entry when run twice.
+        let claude = dir.join("claude-settings.json");
+        std::fs::write(&claude, r#"{"theme":"dark","hooks":{"Stop":[{"hooks":[{"type":"command","command":"keep"}]}]}}"#).unwrap();
+        set_connected(Agent::ClaudeCode, &claude, addr, true).unwrap();
+        set_connected(Agent::ClaudeCode, &claude, addr, true).unwrap();
+        assert!(is_connected(Agent::ClaudeCode, &claude, addr));
+        let doc = read_json(&claude).unwrap();
+        assert_eq!(doc["theme"], "dark");
+        assert_eq!(doc["hooks"]["Stop"].as_array().unwrap().len(), 2);
+        set_connected(Agent::ClaudeCode, &claude, addr, false).unwrap();
+        assert!(!is_connected(Agent::ClaudeCode, &claude, addr));
+        assert_eq!(read_json(&claude).unwrap()["hooks"]["Stop"].as_array().unwrap().len(), 1);
+
+        // Antigravity: preserves sibling entries.
+        let agy = dir.join("agy-hooks.json");
+        std::fs::write(&agy, r#"{"other":{"Stop":[]}}"#).unwrap();
+        set_connected(Agent::Antigravity, &agy, addr, true).unwrap();
+        assert!(is_connected(Agent::Antigravity, &agy, addr));
+        set_connected(Agent::Antigravity, &agy, addr, false).unwrap();
+        assert!(!is_connected(Agent::Antigravity, &agy, addr));
+        assert_eq!(read_json(&agy).unwrap(), json!({ "other": { "Stop": [] } }));
+
+        // OpenCode plugin file.
+        let oc = dir.join("opencode/agent-tower.js");
+        set_connected(Agent::OpenCode, &oc, "127.0.0.1:49000", true).unwrap();
+        assert!(is_connected(Agent::OpenCode, &oc, "127.0.0.1:49000"));
+        assert!(std::fs::read_to_string(&oc).unwrap().contains("127.0.0.1:49000"));
+        set_connected(Agent::OpenCode, &oc, "127.0.0.1:49000", false).unwrap();
+        assert!(!is_connected(Agent::OpenCode, &oc, "127.0.0.1:49000"));
+
+        // Hermes plugin folder.
+        let hermes = dir.join("hermes/agent-tower");
+        set_connected(Agent::Hermes, &hermes, addr, true).unwrap();
+        assert!(is_connected(Agent::Hermes, &hermes, addr));
+        set_connected(Agent::Hermes, &hermes, addr, false).unwrap();
+        assert!(!is_connected(Agent::Hermes, &hermes, addr));
+
+        // Codex: reports untrusted until config.toml trusts it.
+        let codex = dir.join("codex/hooks.json");
+        set_connected(Agent::Codex, &codex, addr, true).unwrap();
+        assert!(is_connected(Agent::Codex, &codex, addr));
+        assert!(is_untrusted(Agent::Codex, &codex, addr));
+        set_connected(Agent::Codex, &codex, addr, false).unwrap();
+        assert!(!is_connected(Agent::Codex, &codex, addr));
+
         std::fs::remove_dir_all(dir).ok();
     }
 }

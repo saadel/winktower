@@ -1,7 +1,7 @@
 //! `towerd` — run Winktower without the tray (servers, SSH boxes, debugging),
 //! and install/remove the hooks that point agents at it.
 
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
@@ -9,7 +9,7 @@ use anyhow::Context;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand, ValueEnum};
-use tower_core::{install, server, Store, TowerEvent};
+use tower_core::{install, server, Agent, Store, TowerEvent};
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -35,12 +35,35 @@ enum Cmd {
         #[arg(long, default_value_t = false)]
         no_lan: bool,
     },
-    /// Pair a phone with the running daemon: prints a QR code, link, and live countdown.
+    /// Wire (or inspect) agent hooks so agents report to towerd.
+    Connect {
+        /// Agent to connect (`claude`, `codex`, `opencode`, `antigravity`, `hermes`).
+        agent: Option<AgentArg>,
+        /// Connect (or disconnect with `--disconnect`) all supported agents.
+        #[arg(long, conflicts_with_all = ["agent", "status"])]
+        all: bool,
+        /// Show which agents are currently wired.
+        #[arg(long, conflicts_with_all = ["agent", "all"])]
+        status: bool,
+        /// Remove Winktower hooks instead of adding them.
+        #[arg(long, conflicts_with = "status")]
+        disconnect: bool,
+    },
+    /// Pair a phone or browser with the running daemon (single-use QR link + countdown).
     Pair {
-        /// What the phone is called in `/api/devices`.
+        /// What the device is called in `/api/devices`.
         #[arg(long, default_value = "")]
         name: String,
-        /// Print the QR code and exit immediately instead of waiting for the phone.
+        /// Generate a universal browser URL (`https://<host>/pair?tok=...`, default).
+        #[arg(long, conflicts_with = "ios")]
+        browser: bool,
+        /// Generate a native iOS app deep link (`winktower://pair?v=1&...`, pinned TLS).
+        #[arg(long, conflicts_with = "browser")]
+        ios: bool,
+        /// Render a compact Unicode QR code in the terminal (auto-enabled on a TTY).
+        #[arg(long)]
+        qr: bool,
+        /// Print the link/QR and exit immediately instead of waiting for pairing.
         #[arg(long, default_value_t = false)]
         no_wait: bool,
     },
@@ -95,7 +118,10 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Serve { approval_timeout, lan_port, no_lan } => {
             serve(&cli.addr, approval_timeout, (!no_lan).then_some(lan_port)).await
         }
-        Cmd::Pair { name, no_wait } => pair(&cli.addr, &name, no_wait),
+        Cmd::Connect { agent, all, status, disconnect } => {
+            connect(&cli.addr, agent, all, status, disconnect)
+        }
+        Cmd::Pair { name, browser: _, ios, qr, no_wait } => pair(&cli.addr, &name, ios, qr, no_wait),
         Cmd::Devices => list_devices(&cli.addr),
         Cmd::Revoke { id } => revoke_device(&cli.addr, &id),
         Cmd::Hooks { agent: AgentArg::Opencode, install: inst, uninstall } => {
@@ -242,9 +268,90 @@ fn revoke_device(addr: &str, id: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+impl AgentArg {
+    fn to_agent(self) -> Agent {
+        match self {
+            AgentArg::Claude => Agent::ClaudeCode,
+            AgentArg::Codex => Agent::Codex,
+            AgentArg::Opencode => Agent::OpenCode,
+            AgentArg::Antigravity => Agent::Antigravity,
+            AgentArg::Hermes => Agent::Hermes,
+        }
+    }
+}
+
+fn connect(addr: &str, agent: Option<AgentArg>, all: bool, status: bool, disconnect: bool) -> anyhow::Result<()> {
+    if status || (!all && agent.is_none()) {
+        for st in install::status_all(addr) {
+            let state = match (st.installed, st.untrusted) {
+                (true, true) => "connected (untrusted — trust in Codex)",
+                (true, false) => "connected",
+                (false, _) => "not connected",
+            };
+            let where_ = st
+                .path
+                .as_deref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "unknown path".into());
+            println!("{:<13} {:<38} {}", st.agent.label(), state, where_);
+        }
+        return Ok(());
+    }
+
+    let targets: Vec<Agent> = if all {
+        install::CONNECTABLE.to_vec()
+    } else {
+        vec![agent.unwrap().to_agent()]
+    };
+    let on = !disconnect;
+    for a in targets {
+        let Some(path) = install::config_path(a) else {
+            eprintln!("{:<13} skipped (no HOME directory found)", a.label());
+            continue;
+        };
+        install::set_connected(a, &path, addr, on)?;
+        let verb = if on { "connected" } else { "disconnected" };
+        println!("{:<13} {verb} ({})", a.label(), path.display());
+        if on && install::is_untrusted(a, &path, addr) {
+            println!("  note: trust the Winktower hook once inside Codex so it runs.");
+        }
+    }
+    Ok(())
+}
+
+/// Build either a universal browser URL (`--browser`, default) or a native iOS deep link (`--ios`).
+fn format_pair_link(ios: bool, reply: &serde_json::Value) -> anyhow::Result<String> {
+    if ios {
+        return reply["uri"]
+            .as_str()
+            .map(str::to_owned)
+            .context("no pairing uri in the reply");
+    }
+    let tok = reply["token"].as_str().context("no pairing token in the reply")?;
+    let base = reply["ts"]
+        .as_str()
+        .or_else(|| reply["lan"].as_str())
+        .context("no reachable transport (Tailscale or LAN) in the reply")?;
+    let name = reply["name"].as_str().unwrap_or("computer");
+    let enc_name: String = name
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect();
+    Ok(format!("{}/pair?tok={tok}&name={enc_name}", base.trim_end_matches('/')))
+}
+
+/// Render a compact Unicode QR code using half-blocks (`▀`, `▄`, `█`, ` `).
+fn render_qr(link: &str) -> anyhow::Result<String> {
+    let qr = qrcode::QrCode::with_error_correction_level(link, qrcode::EcLevel::L)?;
+    Ok(qr.render::<qrcode::render::unicode::Dense1x2>().quiet_zone(true).build())
+}
+
 /// Asks the running daemon for an ephemeral QR pairing session (works on Local Wi-Fi and/or Tailscale).
 /// The local API token goes to curl on stdin, never in its arguments.
-fn pair(addr: &str, name: &str, no_wait: bool) -> anyhow::Result<()> {
+fn pair(addr: &str, name: &str, ios: bool, force_qr: bool, no_wait: bool) -> anyhow::Result<()> {
     use tower_core::tailnet::{self, Tailnet};
     let ts_url = match tailnet::check_addr(addr) {
         Tailnet::Ready { url } => Some(url),
@@ -267,7 +374,6 @@ fn pair(addr: &str, name: &str, no_wait: bool) -> anyhow::Result<()> {
     let body = serde_json::json!({ "name": name, "ts": ts_url }).to_string();
     let out = api(addr, "POST", "/api/pair/ephemeral", Some(&body))?;
     let reply: serde_json::Value = serde_json::from_slice(&out)?;
-    let uri = reply["uri"].as_str().context("no pairing uri in the reply")?;
     let lan = reply["lan"].as_str();
     let ts = reply["ts"].as_str();
 
@@ -277,18 +383,27 @@ fn pair(addr: &str, name: &str, no_wait: bool) -> anyhow::Result<()> {
         );
     }
 
-    let qr = qrcode::QrCode::with_error_correction_level(uri, qrcode::EcLevel::L)?;
-    println!("{}", qr.render::<qrcode::render::unicode::Dense1x2>().quiet_zone(true).build());
-    println!("Scan with the Winktower app on your phone:");
+    let link = format_pair_link(ios, &reply)?;
+    let show_qr = force_qr || std::io::stdout().is_terminal();
+    if show_qr {
+        println!("{}", render_qr(&link)?);
+    }
+    if ios {
+        println!("Scan with your iPhone Camera (Winktower iOS app, pinned TLS):");
+    } else {
+        println!("Scan with your phone camera (iOS or Android browser — no app install needed):");
+    }
     if let Some(l) = lan {
         println!("  Local Wi-Fi  {l} (pinned TLS)");
     }
     if let Some(t) = ts {
         println!("  Tailscale    {t}");
     }
-    println!("  Link         {uri}");
-    if let Some(fp) = reply["fp"].as_str() {
-        println!("  Cert SHA-256 {}…{}", &fp[..12.min(fp.len())], &fp[fp.len().saturating_sub(8)..]);
+    println!("  Link         {link}");
+    if ios {
+        if let Some(fp) = reply["fp"].as_str() {
+            println!("  Cert SHA-256 {}…{}", &fp[..12.min(fp.len())], &fp[fp.len().saturating_sub(8)..]);
+        }
     }
     println!();
 
@@ -305,7 +420,7 @@ fn pair(addr: &str, name: &str, no_wait: bool) -> anyhow::Result<()> {
             return Ok(());
         }
         let secs = deadline.duration_since(now).as_secs();
-        print!("\rWaiting for phone… expires in {:02}:{:02}  (Ctrl-C to cancel)", secs / 60, secs % 60);
+        print!("\rWaiting for device… expires in {:02}:{:02}  (Ctrl-C to cancel)", secs / 60, secs % 60);
         let _ = std::io::stdout().flush();
 
         if let Ok(b) = api(addr, "GET", "/api/devices", None) {
@@ -314,7 +429,7 @@ fn pair(addr: &str, name: &str, no_wait: bool) -> anyhow::Result<()> {
                     d["revoked"] != true
                         && d["id"].as_str().is_some_and(|id| !before.contains(id))
                 }) {
-                    let dev_name = new_dev["name"].as_str().unwrap_or("Phone");
+                    let dev_name = new_dev["name"].as_str().unwrap_or("Device");
                     let dev_id = new_dev["id"].as_str().unwrap_or("?");
                     println!("\rPaired! {dev_name} ({dev_id})                                  ");
                     return Ok(());
@@ -322,5 +437,45 @@ fn pair(addr: &str, name: &str, no_wait: bool) -> anyhow::Result<()> {
             }
         }
         std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pair_link_formats_browser_and_ios() {
+        let reply = serde_json::json!({
+            "token": "tok_123",
+            "uri": "winktower://pair?v=1&name=vps&ts=https%3A%2F%2Fvps.ts.net&tok=tok_123",
+            "name": "my vps",
+            "ts": "https://vps.ts.net",
+            "lan": "https://192.168.1.5:47822",
+        });
+        assert_eq!(
+            format_pair_link(false, &reply).unwrap(),
+            "https://vps.ts.net/pair?tok=tok_123&name=my%20vps"
+        );
+        assert_eq!(
+            format_pair_link(true, &reply).unwrap(),
+            "winktower://pair?v=1&name=vps&ts=https%3A%2F%2Fvps.ts.net&tok=tok_123"
+        );
+
+        let lan_only = serde_json::json!({
+            "token": "tok_456",
+            "name": "box",
+            "lan": "https://10.0.0.9:47822",
+        });
+        assert_eq!(
+            format_pair_link(false, &lan_only).unwrap(),
+            "https://10.0.0.9:47822/pair?tok=tok_456&name=box"
+        );
+    }
+
+    #[test]
+    fn render_qr_emits_unicode_blocks() {
+        let out = render_qr("https://vps.ts.net/pair?tok=abc&name=vps").unwrap();
+        assert!(out.contains('▀') || out.contains('▄') || out.contains('█'));
     }
 }

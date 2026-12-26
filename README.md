@@ -90,11 +90,11 @@ systemctl --user enable --now towerd
 loginctl enable-linger "$USER"   # keep running after logout (optional on desktops)
 ```
 
-Connect your agents and pair your phone (works on Local Wi-Fi or over Tailscale):
+Connect your agents and pair your phone straight from the terminal (zero-install browser UI by default, or pass `--ios` for the native iOS app):
 
 ```bash
-towerd hooks claude --install ~/.claude/settings.json
-towerd pair --name vps
+towerd connect --all      # or: towerd connect claude  |  towerd connect --status
+towerd pair --qr          # browser QR (iOS/Android); add --ios for pinned-TLS app link
 ```
 
 For a public VPS over Tailscale (recommended—edit `ExecStart` in `towerd.service` to add `--no-lan` to disable the LAN TLS port):
