@@ -84,12 +84,21 @@ pub struct Prefs {
     pub host_name: String,
     /// Current ephemeral QR pairing token (in memory only, shown while active).
     pub pair_tok: Option<String>,
+    /// Whether the QR code targets the native iOS app or a zero-install mobile browser.
+    pub pair_mode: PairMode,
     /// How the last "Turn on" went, when the user has to do something about it.
     sharing: Sharing,
     /// What "Copy" last copied, so the button can say so.
     pub copied: Option<String>,
     /// The open-panel chord recorder on the Shortcuts page.
     pub hotkey: ShortcutRecorderState,
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub enum PairMode {
+    #[default]
+    App,
+    Browser,
 }
 
 #[derive(Default, PartialEq)]
@@ -748,22 +757,75 @@ fn devices(s: &Bar, p: &Palette) -> El {
                     } else {
                         s.prefs.host_name.clone()
                     };
-                    let link = tower_core::pairing::PairUri::new(
-                        host,
-                        ts_url.clone(),
-                        lan_url.clone(),
-                        tok.clone(),
-                        s.prefs.cert_fp.clone(),
-                    ).encode();
+                    let mode = s.prefs.pair_mode;
+                    let link = match mode {
+                        PairMode::App => tower_core::pairing::PairUri::new(
+                            host.clone(),
+                            ts_url.clone(),
+                            lan_url.clone(),
+                            tok.clone(),
+                            s.prefs.cert_fp.clone(),
+                        )
+                        .encode(),
+                        PairMode::Browser => {
+                            let base = ts_url.as_deref().or(lan_url.as_deref()).unwrap_or("https://127.0.0.1");
+                            let enc_name: String = host
+                                .bytes()
+                                .map(|b| match b {
+                                    b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                                        (b as char).to_string()
+                                    }
+                                    _ => format!("%{b:02X}"),
+                                })
+                                .collect();
+                            format!("{}/pair?tok={}&name={}", base.trim_end_matches('/'), tok, enc_name)
+                        }
+                    };
+                    let seg = |key: &'static str, label: &'static str, target: PairMode| {
+                        let active = mode == target;
+                        el().key(key.to_string())
+                            .role("button")
+                            .label(label)
+                            .h(26.0)
+                            .px(12.0)
+                            .radius(6.0)
+                            .fill(if active { p.button } else { rune::Color::TRANSPARENT })
+                            .hover_fill(if active { p.button } else { p.hover })
+                            .center()
+                            .child(text(label).font(type_::LABEL).color(if active { p.text } else { p.dim }))
+                            .on_press(move |s: &mut Bar| s.prefs.pair_mode = target)
+                    };
+                    let toggle = row()
+                        .gap(2.0)
+                        .px(3.0)
+                        .py(3.0)
+                        .radius(9.0)
+                        .fill(p.bg)
+                        .border(1.0, p.border)
+                        .child(seg("pair-mode-app", "iOS App", PairMode::App))
+                        .child(seg("pair-mode-browser", "Browser", PairMode::Browser));
                     let secs = (session.expires_at - chrono::Utc::now()).num_seconds().max(0);
                     let timer = format!("{:02}:{:02}", secs / 60, secs % 60);
+                    let (title, s1, s2) = match mode {
+                        PairMode::App => (
+                            "Pair iPhone",
+                            "Scan this code with your iPhone Camera.",
+                            "Tap the Winktower banner to connect.",
+                        ),
+                        PairMode::Browser => (
+                            "Pair browser",
+                            "Scan with your phone camera (iOS or Android).",
+                            "Accept the certificate warning, then tap Connect.",
+                        ),
+                    };
                     page = page.child(card()
+                        .child(row().w_full().center_y().child(toggle))
                         .child(row().w_full().gap(18.0).center_y()
                             .child(qr(&link))
                             .child(col().grow(1.0).min_w(0.0).gap(8.0)
-                                .child(text("Pair iPhone").font(type_::TITLE).color(p.text))
-                                .child(step(1, "Scan this code with your iPhone Camera.", p))
-                                .child(step(2, "Tap the Winktower banner to connect.", p))
+                                .child(text(title).font(type_::TITLE).color(p.text))
+                                .child(step(1, s1, p))
+                                .child(step(2, s2, p))
                                 .child(hint(format!("Single-use link · expires in {timer}"), p))
                                 .child(row().gap(8.0)
                                     .child(button("pair-regenerate", "Regenerate", p).on_press(start_pair))

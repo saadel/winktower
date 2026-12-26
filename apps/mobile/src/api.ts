@@ -84,7 +84,7 @@ export type Decision =
   | { behavior: 'deny'; message?: string }
   | { behavior: 'ask' };
 
-export type Snapshot = { sessions: Session[]; approvals: Approval[] };
+export type Snapshot = { rev?: number; sessions: Session[]; approvals: Approval[] };
 
 export type Transport = 'lan' | 'ts';
 
@@ -346,13 +346,37 @@ export async function setNotify(notify: Notify): Promise<string[]> {
 // The tower sends a keep-alive every 5 s; silence this long means the connection is dead.
 const SILENT_MS = 12_000;
 
-/** Every state change, pushed. Returns when the stream ends; throws when it can't be opened. */
+const LAN_POLL_WAIT_S = 20;
+const LAN_POLL_TIMEOUT_MS = (LAN_POLL_WAIT_S + 5) * 1000;
+
+/** Every state change, pushed. Uses SSE over Tailscale, or pinned-TLS long-poll on LAN-only hosts. */
 export async function watchEvents(creds: Creds, onSnapshot: (s: Snapshot) => void, signal: AbortSignal): Promise<void> {
   if (signal.aborted) return;
   if (isSample()) return watchSample(onSnapshot, signal);
-  // Streaming SSE uses Tailscale HTTPS when available; LAN-only hosts return immediately so useTower polls every RETRY_MS.
   const streamUrl = creds.tsEndpoint ?? (!creds.lanEndpoint ? creds.baseUrl : undefined);
-  if (!streamUrl) return;
+  if (!streamUrl) {
+    // LAN-only: long-poll GET /api/state?since=<rev>&wait=20 over pinned TLS for <50ms updates.
+    if (!creds.lanEndpoint || !creds.certFingerprint) return;
+    let since = (await getState(creds)).rev ?? 0;
+    while (!signal.aborted) {
+      const res = await httpFetch(
+        creds.lanEndpoint,
+        `/api/state?since=${since}&wait=${LAN_POLL_WAIT_S}`,
+        'GET',
+        { Authorization: `Bearer ${creds.token}` },
+        undefined,
+        LAN_POLL_TIMEOUT_MS,
+        creds.certFingerprint,
+      );
+      if (signal.aborted) return;
+      if (!res.ok) throw new ApiError(res.status, res.body || `HTTP ${res.status}`);
+      const snap = JSON.parse(res.body) as Snapshot;
+      activeTransports.set(creds.baseUrl, 'lan');
+      if (typeof snap.rev === 'number') since = snap.rev;
+      onSnapshot(snap);
+    }
+    return;
+  }
   const abort = new AbortController();
   const stop = () => abort.abort();
   signal.addEventListener('abort', stop);

@@ -734,6 +734,7 @@ pub fn demo(with_approvals: bool) -> Snapshot {
     };
     let done = |a: Approval, outcome, mins| HistoryEntry { approval: a, outcome, closed_at: now - Duration::minutes(mins), answered_by: None };
     let mut snap = Snapshot {
+        rev: 0,
         sessions: vec![
             session("a", Agent::ClaudeCode, "docs-site", SessionState::Working, Some("Read"), 3),
             session("b", Agent::ClaudeCode, "mini-erp", SessionState::WaitingForInput, Some("Edit"), 300),

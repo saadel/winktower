@@ -25,11 +25,11 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::{Extension, Path, Request, State};
+use axum::extract::{Extension, Path, Query, Request, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
-use axum::response::{IntoResponse, Response};
+use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use futures_util::{Stream, StreamExt};
@@ -103,6 +103,9 @@ pub fn router(store: Arc<Store>, cfg: Config) -> Router {
 fn router_with_info(store: Arc<Store>, cfg: Config, info: Arc<std::sync::Mutex<ServerInfo>>) -> Router {
     let state_ = AppState { store, cfg, info, last_request: Default::default() };
     Router::new()
+        .route("/", get(web_ui))
+        .route("/pair", get(web_pair_page))
+        .route("/pair/web", post(web_pair_submit))
         .route("/health", get(|| async { "ok" }))
         .route("/hooks/{agent}", post(hook))
         .route("/pair/exchange", post(pair_exchange))
@@ -269,9 +272,24 @@ fn proxied(headers: &HeaderMap) -> bool {
     })
 }
 
+const SESSION_COOKIE: &str = "winktower_token";
+const WEB_UI_HTML: &str = include_str!("web.html");
+
+/// Extract the session token from `Cookie: winktower_token=...`.
+fn cookie_token(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|s| s.split(';'))
+        .find_map(|pair| pair.trim().strip_prefix(&format!("{SESSION_COOKIE}=")))
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+}
+
 /// What a paired device may call. Hooks and starting a pairing are for this computer only.
 fn remote_route(path: &str) -> bool {
-    matches!(path, "/health" | "/api/state" | "/api/events" | "/api/devices")
+    matches!(path, "/" | "/health" | "/api/state" | "/api/events" | "/api/devices")
         || path.starts_with("/api/approvals/")
         || path.starts_with("/api/devices/")
 }
@@ -294,14 +312,22 @@ async fn authorize(State(app): State<AppState>, mut req: Request, next: Next) ->
         .get(header::AUTHORIZATION)
         .and_then(|h| h.to_str().ok())
         .and_then(|h| h.strip_prefix("Bearer "))
-        .map(str::trim);
-    let caller = if path == "/api/pair" || path == "/pair/exchange" {
+        .map(str::trim)
+        .or_else(|| cookie_token(req.headers()));
+    let caller = if matches!(path, "/api/pair" | "/pair/exchange" | "/pair" | "/pair/web") {
         Caller::Unpaired
     } else if local && (!path.starts_with("/api/") || token.is_some_and(|t| app.store.devices.is_local_token(t))) {
         Caller::Local
     } else {
         // A device token also works over loopback (a phone app pointed at localhost in dev).
         match token.and_then(|t| app.store.devices.authenticate(t)) {
+            None if path == "/" => {
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    Html(unpaired_html("Open the pairing link from Winktower on your computer to connect this browser.")),
+                )
+                    .into_response();
+            }
             None => return (StatusCode::UNAUTHORIZED, "missing or invalid token").into_response(),
             Some(_) if !remote_route(path) => return (StatusCode::FORBIDDEN, "local only").into_response(),
             Some(d) => Caller::Device(d),
@@ -309,6 +335,129 @@ async fn authorize(State(app): State<AppState>, mut req: Request, next: Next) ->
     };
     req.extensions_mut().insert(caller);
     next.run(req).await
+}
+
+fn html_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+fn unpaired_html(msg: &str) -> String {
+    let msg = html_escape(msg);
+    format!(
+        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Winktower</title><style>body{{margin:0;padding:32px 20px;font:15px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;background:#111113;color:#f3f3f5;display:flex;justify-content:center}}main{{max-width:380px;width:100%;background:#1c1c1f;border:1px solid rgba(255,255,255,.1);border-radius:16px;padding:24px}}h1{{margin:0 0 8px;font-size:20px}}p{{margin:0;color:#9a9aa4}}@media(prefers-color-scheme:light){{body{{background:#f5f5f7;color:#111113}}main{{background:#fff;border-color:rgba(0,0,0,.09)}}p{{color:#66666e}}}}</style></head><body><main><h1>Winktower</h1><p>{msg}</p></main></body></html>"#
+    )
+}
+
+async fn web_ui() -> Html<&'static str> {
+    Html(WEB_UI_HTML)
+}
+
+#[derive(Deserialize, Default)]
+struct WebPairQuery {
+    #[serde(default)]
+    tok: String,
+    #[serde(default)]
+    name: String,
+}
+
+/// Renders a confirmation page WITHOUT consuming the single-use token, so link previewers
+/// and browser preloading can't burn it before the user taps Connect.
+async fn web_pair_page(State(app): State<AppState>, Query(q): Query<WebPairQuery>) -> Response {
+    if q.tok.trim().is_empty() {
+        return (StatusCode::BAD_REQUEST, Html(unpaired_html("Missing pairing token. Scan a fresh QR code from Winktower."))).into_response();
+    }
+    let info = app.info.lock().unwrap().clone();
+    let host = html_escape(if !q.name.trim().is_empty() {
+        q.name.trim()
+    } else if !info.name.is_empty() {
+        info.name.as_str()
+    } else {
+        "your computer"
+    });
+    let tok = html_escape(q.tok.trim());
+    let html = format!(
+        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Pair with {host} — Winktower</title><style>body{{margin:0;padding:32px 20px;font:15px/1.45 -apple-system,BlinkMacSystemFont,sans-serif;background:#111113;color:#f3f3f5;display:flex;justify-content:center}}main{{max-width:380px;width:100%;background:#1c1c1f;border:1px solid rgba(255,255,255,.1);border-radius:16px;padding:24px;display:flex;flex-direction:column;gap:14px}}h1{{margin:0;font-size:20px}}p{{margin:0;color:#9a9aa4;font-size:14px}}label{{font-size:12px;color:#9a9aa4;display:flex;flex-direction:column;gap:6px}}input[type=text]{{padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.14);background:#111113;color:#f3f3f5;font:15px sans-serif}}button{{padding:12px;border:0;border-radius:10px;background:#22c55e;color:#052e16;font:600 15px sans-serif;cursor:pointer}}@media(prefers-color-scheme:light){{body{{background:#f5f5f7;color:#111113}}main{{background:#fff;border-color:rgba(0,0,0,.09)}}p,label{{color:#66666e}}input[type=text]{{background:#f5f5f7;color:#111113;border-color:rgba(0,0,0,.12)}}button{{color:#fff;background:#16a34a}}}}</style></head><body><main><h1>Pair with {host}</h1><p>Approve and deny coding agent requests directly in this browser. Single-use link.</p><form method="POST" action="/pair/web" style="display:flex;flex-direction:column;gap:12px"><input type="hidden" name="tok" value="{tok}"><label>Device name<input type="text" name="name" value="Browser" maxlength="40"></label><button type="submit">Connect</button></form></main></body></html>"#
+    );
+    Html(html).into_response()
+}
+
+/// Redeems the single-use pairing token from the HTML confirmation form, sets an HttpOnly
+/// SameSite=Strict session cookie, and redirects to `/`.
+async fn web_pair_submit(State(app): State<AppState>, headers: HeaderMap, body: String) -> Response {
+    let mut tok = String::new();
+    let mut name = String::new();
+    for pair in body.split('&').filter(|p| !p.is_empty()) {
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        let val = form_decode(v);
+        match k {
+            "tok" => tok = val,
+            "name" => name = val,
+            _ => {}
+        }
+    }
+    if name.trim().is_empty() {
+        name = "Browser".into();
+    }
+    match app.store.devices.exchange_ephemeral(&tok, &name) {
+        Ok((_device_id, token, _name)) => {
+            app.store.refresh();
+            let host = hostname(&headers);
+            let local = matches!(host.as_str(), "127.0.0.1" | "localhost" | "::1") && !proxied(&headers);
+            let secure = if local { "" } else { "; Secure" };
+            let cookie = format!("{SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000{secure}");
+            let mut resp = Redirect::to("/").into_response();
+            if let Ok(val) = axum::http::HeaderValue::from_str(&cookie) {
+                resp.headers_mut().insert(header::SET_COOKIE, val);
+            }
+            resp
+        }
+        Err(PairingError::Expired) => (StatusCode::GONE, Html(unpaired_html("This pairing link expired. Generate a new QR code on your computer."))).into_response(),
+        Err(PairingError::AlreadyUsed) => (StatusCode::CONFLICT, Html(unpaired_html("This pairing link was already used. Generate a new QR code on your computer."))).into_response(),
+        Err(PairingError::NoSession | PairingError::InvalidToken) => {
+            (StatusCode::UNAUTHORIZED, Html(unpaired_html("Invalid pairing link. Scan a fresh QR code from your computer."))).into_response()
+        }
+    }
+}
+
+fn form_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' if i + 2 < bytes.len() => {
+                if let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+                    out.push((hi << 4) | lo);
+                    i += 3;
+                    continue;
+                }
+                out.push(b'%');
+                i += 1;
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
 }
 
 async fn server_info(State(app): State<AppState>) -> Json<ServerInfo> {
@@ -494,8 +643,41 @@ async fn last_request(State(app): State<AppState>) -> impl IntoResponse {
     Json(app.last_request.lock().unwrap().clone().unwrap_or(Value::Null))
 }
 
-async fn state(State(app): State<AppState>, Extension(caller): Extension<Caller>) -> Json<Snapshot> {
-    Json(caller.view(app.store.snapshot()))
+#[derive(Deserialize, Default)]
+struct StateQuery {
+    /// If set and equal to the current store revision, hold the request until state changes.
+    since: Option<u64>,
+    /// Max seconds to wait when `since` is set (clamped to 1..=25).
+    wait: Option<u64>,
+}
+
+async fn state(
+    State(app): State<AppState>,
+    Extension(caller): Extension<Caller>,
+    Query(q): Query<StateQuery>,
+) -> Response {
+    if let Some(since) = q.since {
+        let mut rx = app.store.subscribe();
+        if app.store.rev() == since {
+            let secs = q.wait.unwrap_or(20).clamp(1, 25);
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(secs);
+            loop {
+                match tokio::time::timeout_at(deadline, rx.recv()).await {
+                    Ok(Ok(TowerEvent::Changed(_))) => break,
+                    Ok(Ok(_)) => continue,
+                    // Lagged receiver means events happened; return the fresh snapshot immediately.
+                    Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => break,
+                    Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) | Err(_) => break,
+                }
+            }
+        }
+        if let Caller::Device(ref d) = caller {
+            if !app.store.devices.is_active(d.id) {
+                return (StatusCode::UNAUTHORIZED, "device revoked").into_response();
+            }
+        }
+    }
+    Json(caller.view(app.store.snapshot())).into_response()
 }
 
 async fn decide(
@@ -997,5 +1179,92 @@ mod tests {
         let (exp_tok, _) = store.devices.start_ephemeral_for("", Duration::ZERO);
         let late = lan_req("POST", "/pair/exchange", None, json!({ "tok": exp_tok, "name": "Late" }));
         assert_eq!(status(&app, late).await, StatusCode::GONE);
+    }
+
+    #[tokio::test]
+    async fn state_long_poll_wakes_immediately_on_change() {
+        let store = new_store();
+        let app = router(store.clone(), Config::default());
+
+        let initial = body_json(app.clone().oneshot(local("GET", "/api/state", json!(null))).await.unwrap()).await;
+        let rev0 = initial["rev"].as_u64().unwrap();
+
+        let store_for_update = store.clone();
+        let start = std::time::Instant::now();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            store_for_update.refresh();
+        });
+
+        let uri = format!("/api/state?since={rev0}&wait=5");
+        let resp = app.oneshot(local("GET", &uri, json!(null))).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let updated = body_json(resp).await;
+        assert!(updated["rev"].as_u64().unwrap() > rev0);
+        assert!(start.elapsed() < Duration::from_secs(1), "long-poll should wake immediately");
+    }
+
+    #[tokio::test]
+    async fn web_pair_get_does_not_consume_token_and_post_sets_cookie() {
+        let store = new_store();
+        let cfg = Config { lan_hosts: vec!["192.168.1.42".into()], ..Config::default() };
+        let app = router(store.clone(), cfg);
+
+        let (tok, _) = store.devices.start_ephemeral("Browser");
+
+        // GET /pair?tok=... renders confirmation form WITHOUT burning the token.
+        let get_pair = Request::builder()
+            .method("GET")
+            .uri(format!("/pair?tok={tok}&name=MyMac"))
+            .header(header::HOST, "192.168.1.42:47822")
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.clone().oneshot(get_pair).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let html = String::from_utf8(resp.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+        assert!(html.contains("Connect"));
+        assert!(!store.devices.ephemeral().unwrap().used);
+
+        // POST /pair/web redeems token, sets HttpOnly; SameSite=Strict; Secure cookie, redirects to /.
+        let post_pair = Request::builder()
+            .method("POST")
+            .uri("/pair/web")
+            .header(header::HOST, "192.168.1.42:47822")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(format!("tok={tok}&name=Android+Chrome")))
+            .unwrap();
+        let resp = app.clone().oneshot(post_pair).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::SEE_OTHER);
+        assert_eq!(resp.headers().get(header::LOCATION).unwrap(), "/");
+        let set_cookie = resp.headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().to_owned();
+        assert!(set_cookie.contains("winktower_token="));
+        assert!(set_cookie.contains("HttpOnly"));
+        assert!(set_cookie.contains("SameSite=Strict"));
+        assert!(set_cookie.contains("Secure"));
+        let cookie_pair = set_cookie.split(';').next().unwrap().to_owned();
+
+        // Replaying POST /pair/web fails with 409 Conflict.
+        let replay = Request::builder()
+            .method("POST")
+            .uri("/pair/web")
+            .header(header::HOST, "192.168.1.42:47822")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(format!("tok={tok}&name=Replay")))
+            .unwrap();
+        assert_eq!(status(&app, replay).await, StatusCode::CONFLICT);
+
+        // Cookie authenticates GET / and GET /api/state, but NOT local-only routes.
+        let authed = |method: &str, uri: &str| {
+            Request::builder()
+                .method(method)
+                .uri(uri)
+                .header(header::HOST, "192.168.1.42:47822")
+                .header(header::COOKIE, &cookie_pair)
+                .body(Body::empty())
+                .unwrap()
+        };
+        assert_eq!(status(&app, authed("GET", "/")).await, StatusCode::OK);
+        assert_eq!(status(&app, authed("GET", "/api/state")).await, StatusCode::OK);
+        assert_eq!(status(&app, authed("POST", "/api/pair/ephemeral")).await, StatusCode::FORBIDDEN);
     }
 }

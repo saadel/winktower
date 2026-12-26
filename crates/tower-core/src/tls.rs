@@ -78,6 +78,9 @@ impl HostCert {
 
     /// Build a `rustls::ServerConfig` using this certificate.
     pub fn server_config(&self) -> Result<Arc<rustls::ServerConfig>> {
+        // Keep `ring` over `aws-lc-rs`: pinned self-signed LAN certs don't need PQ yet, and
+        // `ring` avoids CMake/NASM build requirements across macOS and Linux x86_64/arm64 releases.
+        #[allow(deprecated)]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let certs: Vec<CertificateDer<'static>> =
             rustls_pemfile::certs(&mut Cursor::new(self.cert_pem.as_bytes()))

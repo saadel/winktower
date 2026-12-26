@@ -70,21 +70,37 @@ Phone app: [join the iPhone beta on TestFlight](https://testflight.apple.com/joi
 
 ### Server / VPS (Linux)
 
-Run `towerd` without a window, using prebuilt binaries from [Releases](https://github.com/saadel/winktower/releases)
-(`towerd-linux-x86_64.tar.gz` / `towerd-linux-arm64.tar.gz`, starting with `v0.1.4`) or Cargo:
+Install the prebuilt binary from [Releases](https://github.com/saadel/winktower/releases)
+(`x86_64` or `arm64`, starting with `v0.1.4`) into `~/.local/bin` (or run `cargo install --git https://github.com/saadel/winktower towerd`):
 
 ```bash
-cargo install --git https://github.com/saadel/winktower towerd
-towerd serve &
+ARCH=$(uname -m | sed 's/aarch64/arm64/')
+mkdir -p ~/.local/bin ~/.config/systemd/user
+curl -fsSL "https://github.com/saadel/winktower/releases/latest/download/towerd-linux-${ARCH}.tar.gz" \
+  | tar -xzf - -C ~/.local/bin towerd
+```
+
+Run it as a systemd user service so it stays up across reconnects and reboots:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/saadel/winktower/main/scripts/towerd.service \
+  -o ~/.config/systemd/user/towerd.service
+systemctl --user daemon-reload
+systemctl --user enable --now towerd
+loginctl enable-linger "$USER"   # keep running after logout (optional on desktops)
+```
+
+Connect your agents and pair your phone (works on Local Wi-Fi or over Tailscale):
+
+```bash
 towerd hooks claude --install ~/.claude/settings.json
 towerd pair --name vps
 ```
 
-For remote/VPS access over Tailscale (recommended—you can also pass `--no-lan` to disable the LAN TLS port):
+For a public VPS over Tailscale (recommended—edit `ExecStart` in `towerd.service` to add `--no-lan` to disable the LAN TLS port):
 
 ```bash
 tailscale serve --bg http://127.0.0.1:47821
-towerd serve --no-lan &
 towerd pair --name vps
 ```
 

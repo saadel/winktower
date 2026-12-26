@@ -1,0 +1,16 @@
+[Unit]
+Description=Winktower headless daemon (towerd)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/towerd serve
+# For Tailscale-only (no direct LAN TLS listener), use:
+# ExecStart=%h/.local/bin/towerd serve --no-lan
+Restart=on-failure
+RestartSec=3
+Environment=RUST_LOG=info,tower_core=info
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Winktower</title>
+<style>
+  :root {
+    --bg: #f5f5f7;
+    --card: #ffffff;
+    --border: rgba(0, 0, 0, 0.09);
+    --text: #111113;
+    --dim: #66666e;
+    --green: #16a34a;
+    --on-green: #ffffff;
+    --red: #dc2626;
+    --amber: #d97706;
+    --blue: #2563eb;
+    --mono-bg: rgba(0, 0, 0, 0.045);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111113;
+      --card: #1c1c1f;
+      --border: rgba(255, 255, 255, 0.09);
+      --text: #f3f3f5;
+      --dim: #9a9aa4;
+      --green: #22c55e;
+      --on-green: #052e16;
+      --red: #ef4444;
+      --amber: #f59e0b;
+      --blue: #60a5fa;
+      --mono-bg: rgba(255, 255, 255, 0.06);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: max(16px, env(safe-area-inset-top)) 16px max(32px, env(safe-area-inset-bottom));
+    font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+  }
+  main { max-width: 560px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  h1 { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -0.02em; }
+  .status { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--dim); }
+  .dot { width: 8px; height: 8px; border-radius: 99px; background: var(--dim); }
+  .dot.ok { background: var(--green); }
+  .dot.warn { background: var(--amber); }
+  .dot.err { background: var(--red); }
+  h2 {
+    margin: 0 0 8px;
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--dim);
+  }
+  .stack { display: flex; flex-direction: column; gap: 10px; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--dim); }
+  .meta strong { color: var(--text); font-weight: 600; }
+  .badge {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 99px;
+    border: 1px solid var(--border);
+    color: var(--dim);
+  }
+  pre {
+    margin: 0;
+    padding: 10px;
+    border-radius: 9px;
+    background: var(--mono-bg);
+    font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 240px;
+    overflow: auto;
+  }
+  details summary { cursor: pointer; font-size: 13px; color: var(--blue); }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  button {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: var(--mono-bg);
+    color: var(--text);
+    font: 600 14px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    padding: 10px 14px;
+    border-radius: 10px;
+    cursor: pointer;
+    flex: 1;
+    min-width: 96px;
+  }
+  button.allow { background: var(--green); border-color: transparent; color: var(--on-green); }
+  button.deny { color: var(--red); border-color: rgba(239, 68, 68, 0.35); background: transparent; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  .reason { display: none; gap: 8px; }
+  .reason.open { display: flex; }
+  input[type="text"] {
+    flex: 1;
+    min-width: 0;
+    padding: 9px 11px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+    font: 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  .empty { text-align: center; color: var(--dim); padding: 24px 12px; font-size: 14px; }
+  .banner {
+    padding: 12px 14px;
+    border-radius: 12px;
+    border: 1px solid rgba(239, 68, 68, 0.4);
+    background: rgba(239, 68, 68, 0.08);
+    color: var(--red);
+    font-size: 14px;
+  }
+  .session-row { display: flex; align-items: flex-start; gap: 10px; }
+  .session-row .dot { margin-top: 6px; flex: none; }
+  .session-body { min-width: 0; flex: 1; }
+  .session-msg { font-size: 13px; color: var(--dim); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Winktower</h1>
+    <div class="status"><span id="dot" class="dot"></span><span id="status">Connecting…</span></div>
+  </header>
+  <div id="banner" class="banner" hidden></div>
+  <section>
+    <h2 id="approvals-title">Waiting</h2>
+    <div id="approvals" class="stack"></div>
+  </section>
+  <section>
+    <h2>Sessions</h2>
+    <div id="sessions" class="stack"></div>
+  </section>
+</main>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+  let rev = 0;
+  let stopped = false;
+
+  const setStatus = (cls, text) => { $('dot').className = 'dot ' + cls; $('status').textContent = text; };
+  const showBanner = (msg) => { $('banner').hidden = !msg; $('banner').textContent = msg || ''; };
+
+  async function decide(id, payload, card) {
+    card.querySelectorAll('button').forEach((b) => (b.disabled = true));
+    try {
+      const res = await fetch('/api/approvals/' + encodeURIComponent(id), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 401) return unpaired();
+      if (res.status === 404 || res.ok) card.remove();
+      else throw new Error('HTTP ' + res.status);
+    } catch (e) {
+      card.querySelectorAll('button').forEach((b) => (b.disabled = false));
+      showBanner('Could not send decision: ' + e.message);
+    }
+  }
+
+  function render(snap) {
+    if (typeof snap.rev === 'number') rev = snap.rev;
+    const approvals = snap.approvals || [];
+    const sessions = snap.sessions || [];
+    $('approvals-title').textContent = approvals.length ? `Waiting (${approvals.length})` : 'Waiting';
+
+    const aRoot = $('approvals');
+    if (!approvals.length) {
+      aRoot.innerHTML = '<div class="card empty">Nothing waiting right now.</div>';
+    } else {
+      aRoot.innerHTML = '';
+      for (const a of approvals) {
+        const card = document.createElement('div');
+        card.className = 'card';
+        const showDetail = a.detail && a.detail !== a.summary;
+        card.innerHTML =
+          `<div class="meta"><span><strong>${esc(a.project)}</strong> · ${esc(a.agent)}</span><span class="badge">${esc(a.tool_name)}</span></div>` +
+          `<pre>${esc(a.summary)}</pre>` +
+          (showDetail ? `<details><summary>Full request</summary><pre style="margin-top:8px">${esc(a.detail)}</pre></details>` : '') +
+          `<div class="actions">` +
+            `<button class="allow" data-act="allow">Allow</button>` +
+            (a.always_label ? `<button data-act="always">${esc(a.always_label)}</button>` : '') +
+            `<button class="deny" data-act="deny-toggle">Deny</button>` +
+          `</div>` +
+          `<form class="reason">` +
+            `<input type="text" placeholder="Optional reason…" maxlength="200">` +
+            `<button type="submit" class="deny" style="flex:0 0 auto">Send</button>` +
+          `</form>`;
+        card.querySelector('[data-act="allow"]').onclick = () => decide(a.id, { behavior: 'allow' }, card);
+        const always = card.querySelector('[data-act="always"]');
+        if (always) always.onclick = () => decide(a.id, { behavior: 'allow_always' }, card);
+        const form = card.querySelector('form.reason');
+        card.querySelector('[data-act="deny-toggle"]').onclick = () => {
+          form.classList.toggle('open');
+          if (form.classList.contains('open')) form.querySelector('input').focus();
+        };
+        form.onsubmit = (e) => {
+          e.preventDefault();
+          const msg = form.querySelector('input').value.trim();
+          decide(a.id, msg ? { behavior: 'deny', message: msg } : { behavior: 'deny' }, card);
+        };
+        aRoot.appendChild(card);
+      }
+    }
+
+    const sRoot = $('sessions');
+    if (!sessions.length) {
+      sRoot.innerHTML = '<div class="card empty">No active agent sessions.</div>';
+    } else {
+      sRoot.innerHTML = sessions.map((s) => {
+        const cls = s.state === 'working' ? 'ok' : s.state === 'waiting_for_input' ? 'warn' : '';
+        return `<div class="card"><div class="session-row"><span class="dot ${cls}"></span>` +
+          `<div class="session-body"><div class="meta"><strong>${esc(s.project)}</strong><span class="badge">${esc(s.agent)} · ${esc(s.state.replace(/_/g, ' '))}</span></div>` +
+          (s.last_message ? `<div class="session-msg">${esc(s.last_message)}</div>` : '') +
+          `</div></div></div>`;
+      }).join('');
+    }
+  }
+
+  function unpaired() {
+    stopped = true;
+    setStatus('err', 'Unpaired');
+    showBanner('This browser is no longer paired. Scan a fresh QR code from Winktower on your computer.');
+  }
+
+  async function longPoll() {
+    while (!stopped) {
+      try {
+        const res = await fetch('/api/state?since=' + rev + '&wait=20');
+        if (res.status === 401) return unpaired();
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        setStatus('ok', 'Live');
+        showBanner('');
+        render(await res.json());
+      } catch {
+        setStatus('warn', 'Reconnecting…');
+        await new Promise((r) => setTimeout(r, 2500));
+      }
+    }
+  }
+
+  function connectSse() {
+    if (typeof EventSource === 'undefined') return longPoll();
+    const es = new EventSource('/api/events');
+    es.addEventListener('changed', (e) => {
+      setStatus('ok', 'Live');
+      showBanner('');
+      render(JSON.parse(e.data));
+    });
+    es.onerror = () => {
+      es.close();
+      if (!stopped) longPoll();
+    };
+  }
+
+  fetch('/api/state')
+    .then((r) => {
+      if (r.status === 401) return unpaired();
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json().then((snap) => {
+        setStatus('ok', 'Live');
+        render(snap);
+        connectSse();
+      });
+    })
+    .catch(() => {
+      setStatus('warn', 'Reconnecting…');
+      longPoll();
+    });
+})();
+</script>
+</body>
+</html>

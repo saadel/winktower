@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use chrono::{Duration, Utc};
@@ -32,6 +33,7 @@ struct Inner {
 /// Live state shared by the HTTP server and any UI.
 pub struct Store {
     inner: Mutex<Inner>,
+    rev: AtomicU64,
     tx: broadcast::Sender<TowerEvent>,
     /// Paired remote devices. In memory until [`Devices::load`].
     pub devices: Devices,
@@ -40,7 +42,16 @@ pub struct Store {
 impl Store {
     pub fn new() -> Arc<Self> {
         let (tx, _) = broadcast::channel(256);
-        Arc::new(Self { inner: Mutex::new(Inner::default()), tx, devices: Devices::default() })
+        Arc::new(Self {
+            inner: Mutex::new(Inner::default()),
+            rev: AtomicU64::new(0),
+            tx,
+            devices: Devices::default(),
+        })
+    }
+
+    pub fn rev(&self) -> u64 {
+        self.rev.load(Ordering::Acquire)
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<TowerEvent> {
@@ -49,17 +60,17 @@ impl Store {
 
     pub fn snapshot(&self) -> Snapshot {
         let inner = self.inner.lock().unwrap();
-        Self::snapshot_of(&inner)
+        self.snapshot_of(&inner)
     }
 
-    fn snapshot_of(inner: &Inner) -> Snapshot {
+    fn snapshot_of(&self, inner: &Inner) -> Snapshot {
         let mut sessions: Vec<_> = inner.sessions.values().cloned().collect();
         sessions.sort_by(|a, b| {
             a.state.priority().cmp(&b.state.priority()).then(b.updated_at.cmp(&a.updated_at))
         });
         let mut approvals: Vec<_> = inner.pending.values().map(|p| p.approval.clone()).collect();
         approvals.sort_by_key(|a| a.created_at);
-        Snapshot { sessions, approvals, history: inner.history.clone() }
+        Snapshot { rev: self.rev(), sessions, approvals, history: inner.history.clone() }
     }
 
     /// Restore history saved by a previous run (newest first). Emits a change.
@@ -90,7 +101,8 @@ impl Store {
     }
 
     fn emit_changed(&self, inner: &Inner) {
-        let _ = self.tx.send(TowerEvent::Changed(Self::snapshot_of(inner)));
+        self.rev.fetch_add(1, Ordering::Release);
+        let _ = self.tx.send(TowerEvent::Changed(self.snapshot_of(inner)));
     }
 
     /// Update session state from a hook event.

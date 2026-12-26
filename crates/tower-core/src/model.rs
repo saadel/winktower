@@ -375,6 +375,9 @@ pub struct DeviceRef {
 /// Everything the UI needs to draw itself.
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct Snapshot {
+    /// Monotonic state counter used by long-poll clients (`GET /api/state?since=<rev>`).
+    #[serde(default)]
+    pub rev: u64,
     pub sessions: Vec<Session>,
     pub approvals: Vec<Approval>,
     /// Newest first. Shared, so a snapshot per hook event doesn't copy it.
