@@ -10,7 +10,9 @@
       "supportsTablet": true,
       "bundleIdentifier": "dev.agenttower.mobile",
       "infoPlist": {
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSCameraUsageDescription": "Scan the QR code shown by Winktower on your computer to pair.",
+        "NSLocalNetworkUsageDescription": "Connect to Winktower on your local Wi-Fi network to view and answer agent requests."
       }
     },
     "android": {

@@ -39,14 +39,23 @@ use tokio_stream::wrappers::BroadcastStream;
 use uuid::Uuid;
 
 use crate::adapters;
-use crate::devices::Notify;
+use crate::devices::{Notify, PairingError};
 use crate::model::{Agent, Decision, DeviceRef, HookKind, Snapshot, TowerEvent};
+use crate::pairing;
 use crate::push;
 use crate::store::{ApprovalGuard, Store};
+use crate::tls::HostCert;
 
 #[derive(Debug, Clone)]
 pub struct Config {
     pub addr: SocketAddr,
+    /// Optional direct LAN HTTPS bind address (e.g. `0.0.0.0:47822`).
+    /// Never exposes unauthenticated endpoints, hooks, or local pairing routes.
+    pub lan_addr: Option<SocketAddr>,
+    /// Extra allowed `Host` header names/IPs for LAN access (lowercased, without port).
+    pub lan_hosts: Vec<String>,
+    /// Directory where the host TLS certificate/key are persisted (defaults to `data_dir()`).
+    pub tls_dir: Option<std::path::PathBuf>,
     /// How long a permission request waits for a human before falling back to
     /// the agent's own prompt. Keep it under the hook timeout (600s in the
     /// generated Claude Code config) so we answer before the agent gives up.
@@ -59,31 +68,51 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             addr: crate::DEFAULT_ADDR.parse().unwrap(),
+            lan_addr: None,
+            lan_hosts: Vec::new(),
+            tls_dir: None,
             approval_timeout: Duration::from_secs(590),
             push_url: push::EXPO_PUSH_URL.into(),
         }
     }
 }
 
+/// Live transport info exposed to `towerd pair` and `apps/bar`.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct ServerInfo {
+    pub name: String,
+    pub lan: Option<String>,
+    pub lan_enabled: bool,
+    pub fp: Option<String>,
+}
+
 #[derive(Clone)]
 struct AppState {
     store: Arc<Store>,
     cfg: Config,
+    info: Arc<std::sync::Mutex<ServerInfo>>,
     /// The last raw `PermissionRequest` payload, for `GET /api/debug/last-request`: shows
     /// exactly what an agent sent (field names change between agent versions).
     last_request: Arc<std::sync::Mutex<Option<Value>>>,
 }
 
 pub fn router(store: Arc<Store>, cfg: Config) -> Router {
-    let state_ = AppState { store, cfg, last_request: Default::default() };
+    router_with_info(store, cfg, Arc::new(std::sync::Mutex::new(ServerInfo::default())))
+}
+
+fn router_with_info(store: Arc<Store>, cfg: Config, info: Arc<std::sync::Mutex<ServerInfo>>) -> Router {
+    let state_ = AppState { store, cfg, info, last_request: Default::default() };
     Router::new()
         .route("/health", get(|| async { "ok" }))
         .route("/hooks/{agent}", post(hook))
+        .route("/pair/exchange", post(pair_exchange))
         .route("/api/state", get(state))
+        .route("/api/info", get(server_info))
         .route("/api/approvals/{id}", post(decide))
         .route("/api/events", get(events))
         .route("/api/debug/last-request", get(last_request))
         .route("/api/pair/request", post(pair_request))
+        .route("/api/pair/ephemeral", post(pair_ephemeral))
         .route("/api/pair", post(pair))
         .route("/api/devices", get(devices))
         .route("/api/devices/{id}", delete(revoke))
@@ -93,12 +122,110 @@ pub fn router(store: Arc<Store>, cfg: Config) -> Router {
         .with_state(state_)
 }
 
-pub async fn serve(store: Arc<Store>, cfg: Config) -> anyhow::Result<()> {
+/// Start the daemon HTTP server on loopback (`cfg.addr`) and, if configured,
+/// the pinned-TLS LAN HTTPS listener on `cfg.lan_addr`.
+pub async fn serve(store: Arc<Store>, mut cfg: Config) -> anyhow::Result<()> {
+    let host_name = pairing::host_display_name();
+    let info = Arc::new(std::sync::Mutex::new(ServerInfo {
+        name: host_name.clone(),
+        lan: None,
+        lan_enabled: cfg.lan_addr.is_some(),
+        fp: None,
+    }));
+
+    // Optionally bring up the direct LAN HTTPS listener with a self-signed cert.
+    let lan_handle = if let Some(lan_addr) = cfg.lan_addr {
+        let lan_ip = pairing::discover_lan_ip();
+        let ts_ip = pairing::discover_tailscale_ip();
+        let local_name = pairing::local_hostname();
+
+        let mut sans = vec!["127.0.0.1".to_owned(), "localhost".to_owned()];
+        if let Some(ip) = lan_ip {
+            sans.push(ip.to_string());
+        }
+        if let Some(ip) = ts_ip {
+            sans.push(ip.to_string());
+        }
+        if let Some(ref ln) = local_name {
+            sans.push(ln.clone());
+        }
+        for h in &cfg.lan_hosts {
+            let h = h.trim().to_ascii_lowercase();
+            if !h.is_empty() && !sans.contains(&h) {
+                sans.push(h);
+            }
+        }
+        cfg.lan_hosts = sans.clone();
+
+        let tls_dir = cfg.tls_dir.clone().unwrap_or_else(crate::data_dir);
+        let cert = HostCert::load_or_generate(&tls_dir, &sans)?;
+        let tls_cfg = cert.server_config()?;
+        let lan_url = lan_ip.map(|ip| pairing::lan_url(ip, lan_addr.port()));
+
+        {
+            let mut inf = info.lock().unwrap();
+            inf.lan = lan_url.clone();
+            inf.fp = Some(cert.fingerprint.clone());
+        }
+
+        let lan_router = router_with_info(store.clone(), cfg.clone(), info.clone());
+        let listener = tokio::net::TcpListener::bind(lan_addr).await?;
+        tracing::info!(
+            "winktower LAN TLS listening on https://{lan_addr} (endpoint={}, fp={}...)",
+            lan_url.as_deref().unwrap_or("unknown"),
+            &cert.fingerprint[..12]
+        );
+        Some(tokio::spawn(serve_tls(listener, lan_router, tls_cfg)))
+    } else {
+        None
+    };
+
     let listener = tokio::net::TcpListener::bind(cfg.addr).await?;
     tracing::info!("winktower listening on http://{}", cfg.addr);
     push::spawn_named(store.clone(), cfg.push_url.clone(), push::host_label());
-    axum::serve(listener, router(store, cfg)).await?;
+    let app = router_with_info(store, cfg, info);
+    let res = axum::serve(listener, app).await;
+    if let Some(h) = lan_handle {
+        h.abort();
+    }
+    res?;
     Ok(())
+}
+
+/// Serve an `axum::Router` over TLS using `tokio-rustls` + `hyper` HTTP/1.1.
+async fn serve_tls(
+    listener: tokio::net::TcpListener,
+    app: Router,
+    tls_cfg: Arc<rustls::ServerConfig>,
+) -> anyhow::Result<()> {
+    use hyper_util::rt::TokioIo;
+    use hyper_util::service::TowerToHyperService;
+
+    let acceptor = tokio_rustls::TlsAcceptor::from(tls_cfg);
+    loop {
+        let (stream, _peer) = match listener.accept().await {
+            Ok(pair) => pair,
+            Err(e) => {
+                tracing::warn!("LAN TLS accept error: {e}");
+                continue;
+            }
+        };
+        let acceptor = acceptor.clone();
+        let service = app.clone();
+        tokio::spawn(async move {
+            let Ok(tls_stream) = acceptor.accept(stream).await else {
+                return;
+            };
+            let io = TokioIo::new(tls_stream);
+            let hyper_svc = TowerToHyperService::new(service);
+            if let Err(e) = hyper::server::conn::http1::Builder::new()
+                .serve_connection(io, hyper_svc)
+                .await
+            {
+                tracing::debug!("LAN TLS conn closed: {e}");
+            }
+        });
+    }
 }
 
 /// Who sent a request.
@@ -150,14 +277,16 @@ fn remote_route(path: &str) -> bool {
 }
 
 /// Hooks and `/health` from this computer pass; every other route needs a token. Hosts other
-/// than loopback and `*.ts.net` are refused, which also blocks DNS rebinding.
+/// than loopback, `*.ts.net`, and configured LAN hosts are refused, which blocks DNS rebinding.
 /// (Cross-origin JSON POSTs are already blocked by CORS preflight: we send no CORS headers.)
 async fn authorize(State(app): State<AppState>, mut req: Request, next: Next) -> Response {
     let host = hostname(req.headers());
     let loopback = matches!(host.as_str(), "127.0.0.1" | "localhost" | "::1");
     let local = loopback && !proxied(req.headers());
+    let tailnet_host = host.ends_with(".ts.net");
+    let lan_host = !app.cfg.lan_hosts.is_empty() && app.cfg.lan_hosts.iter().any(|h| h == &host);
     let path = req.uri().path();
-    if !(loopback || host.ends_with(".ts.net")) {
+    if !(loopback || tailnet_host || lan_host) {
         return (StatusCode::FORBIDDEN, "host not allowed").into_response();
     }
     let token = req
@@ -166,7 +295,7 @@ async fn authorize(State(app): State<AppState>, mut req: Request, next: Next) ->
         .and_then(|h| h.to_str().ok())
         .and_then(|h| h.strip_prefix("Bearer "))
         .map(str::trim);
-    let caller = if path == "/api/pair" {
+    let caller = if path == "/api/pair" || path == "/pair/exchange" {
         Caller::Unpaired
     } else if local && (!path.starts_with("/api/") || token.is_some_and(|t| app.store.devices.is_local_token(t))) {
         Caller::Local
@@ -180,6 +309,59 @@ async fn authorize(State(app): State<AppState>, mut req: Request, next: Next) ->
     };
     req.extensions_mut().insert(caller);
     next.run(req).await
+}
+
+async fn server_info(State(app): State<AppState>) -> Json<ServerInfo> {
+    Json(app.info.lock().unwrap().clone())
+}
+
+#[derive(Deserialize)]
+struct PairEphemeralRequest {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    ts: Option<String>,
+}
+
+/// Local-only: start an ephemeral QR pairing session and return the compact pairing URI.
+async fn pair_ephemeral(State(app): State<AppState>, Json(body): Json<PairEphemeralRequest>) -> Json<Value> {
+    let (tok, expires_at) = app.store.devices.start_ephemeral(&body.name);
+    app.store.refresh();
+    let info = app.info.lock().unwrap().clone();
+    let host_name = if info.name.is_empty() { pairing::host_display_name() } else { info.name };
+    let uri = pairing::PairUri::new(host_name.clone(), body.ts.clone(), info.lan.clone(), tok.clone(), info.fp.clone()).encode();
+    Json(json!({
+        "token": tok,
+        "expires_at": expires_at,
+        "uri": uri,
+        "name": host_name,
+        "ts": body.ts,
+        "lan": info.lan,
+        "fp": info.fp,
+    }))
+}
+
+#[derive(Deserialize)]
+struct PairExchange {
+    #[serde(alias = "token")]
+    tok: String,
+    #[serde(default)]
+    name: String,
+}
+
+/// Redeem a single-use ephemeral pairing token for a persistent per-device bearer token.
+async fn pair_exchange(State(app): State<AppState>, Json(body): Json<PairExchange>) -> Response {
+    match app.store.devices.exchange_ephemeral(&body.tok, &body.name) {
+        Ok((device_id, token, name)) => {
+            app.store.refresh();
+            Json(json!({ "device_id": device_id, "token": token, "name": name })).into_response()
+        }
+        Err(PairingError::Expired) => (StatusCode::GONE, Json(json!({ "error": "pairing token has expired" }))).into_response(),
+        Err(PairingError::AlreadyUsed) => (StatusCode::CONFLICT, Json(json!({ "error": "pairing token was already used" }))).into_response(),
+        Err(PairingError::NoSession | PairingError::InvalidToken) => {
+            (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid pairing token" }))).into_response()
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -770,5 +952,50 @@ mod tests {
         assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({ "decision": "allow" }));
         assert!(store.snapshot().approvals.is_empty());
         assert!(store.snapshot().sessions.is_empty());
+    }
+
+    #[tokio::test]
+    async fn pair_exchange_enforces_single_use_expiry_and_lan_host() {
+        let store = new_store();
+        let cfg = Config { lan_hosts: vec!["192.168.1.42".into()], ..Config::default() };
+        let app = router(store.clone(), cfg);
+
+        // Start ephemeral session locally.
+        let resp = app.clone().oneshot(local("POST", "/api/pair/ephemeral", json!({ "name": "iPhone" }))).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let tok = body_json(resp).await["token"].as_str().unwrap().to_owned();
+
+        // Remote LAN request can exchange token once.
+        let lan_req = |method: &str, uri: &str, token: Option<&str>, body: Value| {
+            let mut r = req(method, uri, body);
+            r.headers_mut().insert(header::HOST, "192.168.1.42:47822".parse().unwrap());
+            if let Some(t) = token {
+                r.headers_mut().insert(header::AUTHORIZATION, format!("Bearer {t}").parse().unwrap());
+            }
+            r
+        };
+
+        // Unauthenticated LAN call to /api/state is rejected.
+        assert_eq!(status(&app, lan_req("GET", "/api/state", None, json!(null))).await, StatusCode::UNAUTHORIZED);
+
+        let ex = lan_req("POST", "/pair/exchange", None, json!({ "tok": tok, "name": "Saad's iPhone" }));
+        let resp = app.clone().oneshot(ex).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let out = body_json(resp).await;
+        let bearer = out["token"].as_str().unwrap().to_owned();
+
+        // Replay is rejected with 409 Conflict.
+        let replay = lan_req("POST", "/pair/exchange", None, json!({ "tok": tok, "name": "Replay" }));
+        assert_eq!(status(&app, replay).await, StatusCode::CONFLICT);
+
+        // Exchanged bearer token works on LAN /api/state, but NOT on local-only routes.
+        assert_eq!(status(&app, lan_req("GET", "/api/state", Some(&bearer), json!(null))).await, StatusCode::OK);
+        assert_eq!(status(&app, lan_req("POST", "/api/pair/ephemeral", Some(&bearer), json!({}))).await, StatusCode::FORBIDDEN);
+        assert_eq!(status(&app, lan_req("POST", "/hooks/claude", Some(&bearer), json!({}))).await, StatusCode::FORBIDDEN);
+
+        // Expired token is rejected with 410 Gone.
+        let (exp_tok, _) = store.devices.start_ephemeral_for("", Duration::ZERO);
+        let late = lan_req("POST", "/pair/exchange", None, json!({ "tok": exp_tok, "name": "Late" }));
+        assert_eq!(status(&app, late).await, StatusCode::GONE);
     }
 }

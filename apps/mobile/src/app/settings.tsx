@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Alert, ScrollView, Switch, Text, View } from 'react-native';
 
-import { Creds, getNotify, getTowers, isSample, Notify, setNotify, towerName, unpair } from '../api';
+import { Creds, getActiveTransport, getNotify, getTowers, hasTailscale, isSample, Notify, setNotify, towerName, unpair } from '../api';
 import { gateEnabled, setGate } from '../gate';
 import { registerPush } from '../push';
 import { Button, Group, styles, useColors } from '../ui';
@@ -79,12 +79,28 @@ export default function Settings() {
           <Button quiet label="Leave the samples" textColor={c.red} onPress={() => forget(towers[0])} />
         </Group>
       ) : (
-        towers.map((t) => (
-          <Group key={t.baseUrl} title={towerName(t.baseUrl)}>
-            <View style={styles.row}><Text selectable style={[styles.body, { color: c.text }]}>{t.baseUrl.replace('https://', '')}</Text></View>
-            <Button quiet label="Unpair" textColor={c.red} onPress={() => askForget(t)} />
-          </Group>
-        ))
+        towers.map((t) => {
+          const transport = getActiveTransport(t.baseUrl);
+          const badge = transport === 'lan' ? 'Wi-Fi' : transport === 'ts' ? 'Tailscale' : undefined;
+          const lanOnly = !hasTailscale(t);
+          return (
+            <Group
+              key={t.baseUrl}
+              title={towerName(t.baseUrl, t.name)}
+              footer={lanOnly ? 'Paired on Local Wi-Fi only. Install Tailscale on both devices for away-from-home access.' : undefined}
+            >
+              <View style={[styles.row, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }]}>
+                <Text selectable style={[styles.body, { color: c.text, flex: 1 }]}>{(t.lanEndpoint ?? t.baseUrl).replace(/^https?:\/\//, '')}</Text>
+                {badge && (
+                  <Text style={[styles.small, { color: transport === 'lan' ? c.green : c.blue, fontWeight: '600' }]}>
+                    {badge}
+                  </Text>
+                )}
+              </View>
+              <Button quiet label="Unpair" textColor={c.red} onPress={() => askForget(t)} />
+            </Group>
+          );
+        })
       )}
       {!isSample() && <Button quiet label="Pair another computer" textColor={c.blue} onPress={() => router.push('/pair')} />}
     </ScrollView>

@@ -123,7 +123,37 @@ async fn run(store: Arc<Store>, me: AppHandle<Bar>) {
         }
     });
 
-    if let Err(e) = server::serve(store, server::Config::default()).await {
+    let lan_port = tower_core::pairing::DEFAULT_LAN_PORT;
+    let lan_ip = tower_core::pairing::discover_lan_ip();
+    let ts_ip = tower_core::pairing::discover_tailscale_ip();
+    let local_name = tower_core::pairing::local_hostname();
+    let mut sans = vec!["127.0.0.1".to_owned(), "localhost".to_owned()];
+    if let Some(ip) = lan_ip {
+        sans.push(ip.to_string());
+    }
+    if let Some(ip) = ts_ip {
+        sans.push(ip.to_string());
+    }
+    if let Some(ln) = local_name {
+        sans.push(ln);
+    }
+    let cert_fp = tower_core::tls::HostCert::load_or_generate(&settings::data_dir(), &sans)
+        .ok()
+        .map(|c| c.fingerprint);
+    let lan_url = lan_ip.map(|ip| tower_core::pairing::lan_url(ip, lan_port));
+    let host_name = tower_core::pairing::host_display_name();
+    me.update(move |s, _| {
+        s.prefs.lan_url = lan_url;
+        s.prefs.cert_fp = cert_fp;
+        s.prefs.host_name = host_name;
+    });
+
+    let cfg = server::Config {
+        lan_addr: Some(std::net::SocketAddr::from(([0, 0, 0, 0], lan_port))),
+        tls_dir: Some(settings::data_dir()),
+        ..Default::default()
+    };
+    if let Err(e) = server::serve(store, cfg).await {
         eprintln!("winktower: server failed: {e:#}\n(is another copy of Winktower running?)");
         me.quit();
     }

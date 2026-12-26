@@ -16,6 +16,8 @@ use crate::model::DeviceRef;
 /// In the data dir: the token local scripts (`towerd`'s curl hints) send to `/api`.
 pub const LOCAL_TOKEN_FILE: &str = "api-token";
 pub const PAIRING_TTL: Duration = Duration::from_secs(300);
+/// Ephemeral QR pairing token TTL (3 minutes).
+pub const EPHEMERAL_TTL: Duration = Duration::from_secs(180);
 /// Wrong guesses before a code is thrown away.
 const MAX_ATTEMPTS: u8 = 5;
 
@@ -67,10 +69,39 @@ pub struct Pairing {
     attempts_left: u8,
 }
 
+#[derive(Debug, Clone)]
+pub struct EphemeralSession {
+    pub token_hash: String,
+    pub expires_at: DateTime<Utc>,
+    pub used: bool,
+    pub name: String,
+    pub redeemed_by: Option<DeviceRef>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PairingError {
+    NoSession,
+    Expired,
+    AlreadyUsed,
+    InvalidToken,
+}
+
+impl std::fmt::Display for PairingError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PairingError::NoSession => write!(f, "no active pairing session"),
+            PairingError::Expired => write!(f, "pairing token has expired"),
+            PairingError::AlreadyUsed => write!(f, "pairing token was already used"),
+            PairingError::InvalidToken => write!(f, "invalid pairing token"),
+        }
+    }
+}
+
 #[derive(Default)]
 struct Inner {
     devices: Vec<Device>,
     pairing: Option<Pairing>,
+    ephemeral: Option<EphemeralSession>,
     /// `None` keeps everything in memory (tests, headless scenes).
     path: Option<PathBuf>,
     /// Hash of the local API token. Until it's set, local `/api` calls are refused.
@@ -133,6 +164,65 @@ impl Devices {
     /// The code still waiting to be used.
     pub fn pairing(&self) -> Option<Pairing> {
         self.lock().pairing.clone().filter(|p| Utc::now() < p.expires_at)
+    }
+
+    /// Start a cryptographically random, single-use ephemeral QR pairing session (3-min TTL).
+    pub fn start_ephemeral(&self, name: &str) -> (String, DateTime<Utc>) {
+        self.start_ephemeral_for(name, EPHEMERAL_TTL)
+    }
+
+    pub fn start_ephemeral_for(&self, name: &str, ttl: Duration) -> (String, DateTime<Utc>) {
+        let token = new_token();
+        let expires_at = Utc::now() + ttl;
+        self.lock().ephemeral = Some(EphemeralSession {
+            token_hash: hash(&token),
+            expires_at,
+            used: false,
+            name: clean_name(name),
+            redeemed_by: None,
+        });
+        (token, expires_at)
+    }
+
+    /// Current ephemeral session (including redeemed state so UIs can show "Paired!").
+    pub fn ephemeral(&self) -> Option<EphemeralSession> {
+        self.lock().ephemeral.clone()
+    }
+
+    /// Redeem an ephemeral single-use pairing token for a persistent per-device bearer token.
+    pub fn exchange_ephemeral(&self, token: &str, device_name: &str) -> Result<(Uuid, String, String), PairingError> {
+        let mut inner = self.lock();
+        let session = inner.ephemeral.as_mut().ok_or(PairingError::NoSession)?;
+        if session.used {
+            return Err(PairingError::AlreadyUsed);
+        }
+        if Utc::now() >= session.expires_at {
+            return Err(PairingError::Expired);
+        }
+        if !ct_eq_hex(&session.token_hash, &hash(token.trim())) {
+            return Err(PairingError::InvalidToken);
+        }
+        session.used = true;
+        let fallback = session.name.clone();
+        let name = [clean_name(device_name), fallback]
+            .into_iter()
+            .find(|n| !n.is_empty())
+            .unwrap_or_else(|| "iPhone".into());
+        let id = Uuid::new_v4();
+        let bearer = new_token();
+        session.redeemed_by = Some(DeviceRef { id, name: name.clone() });
+        inner.devices.push(Device {
+            id,
+            name: name.clone(),
+            token_hash: hash(&bearer),
+            created_at: Utc::now(),
+            last_seen_at: Some(Utc::now()),
+            revoked: false,
+            push_token: None,
+            notify: Notify::default(),
+        });
+        save(&inner);
+        Ok((id, bearer, name))
     }
 
     /// Trade a code for a new device and its token. The token is returned only here.
@@ -268,6 +358,17 @@ fn hash(token: &str) -> String {
     Sha256::digest(token.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 
+fn ct_eq_hex(a: &str, b: &str) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.bytes().zip(b.bytes()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
 /// Shown in the tray and in history, so no control characters and not too long.
 fn clean_name(name: &str) -> String {
     name.trim().chars().filter(|c| !c.is_control()).take(40).collect()
@@ -345,5 +446,27 @@ mod tests {
         assert!(reloaded.revoke(id));
         assert!(reloaded.authenticate(&token).is_none());
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn ephemeral_tokens_are_single_use_and_expiring() {
+        let d = Devices::default();
+        assert_eq!(d.exchange_ephemeral("any", "iPhone").unwrap_err(), PairingError::NoSession);
+
+        let (tok, _) = d.start_ephemeral("");
+        assert!(tok.len() >= 64);
+        assert_eq!(d.exchange_ephemeral("wrong-token", "iPhone").unwrap_err(), PairingError::InvalidToken);
+
+        let (id, bearer, name) = d.exchange_ephemeral(&tok, "Saad's iPhone").unwrap();
+        assert_eq!(name, "Saad's iPhone");
+        assert_eq!(d.authenticate(&bearer).unwrap().id, id);
+
+        // Replay must fail explicitly as AlreadyUsed.
+        assert_eq!(d.exchange_ephemeral(&tok, "Replay").unwrap_err(), PairingError::AlreadyUsed);
+        assert_eq!(d.list().len(), 1);
+
+        // Expired session must fail explicitly as Expired.
+        let (exp_tok, _) = d.start_ephemeral_for("", Duration::ZERO);
+        assert_eq!(d.exchange_ephemeral(&exp_tok, "Late").unwrap_err(), PairingError::Expired);
     }
 }

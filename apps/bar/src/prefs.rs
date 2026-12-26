@@ -76,6 +76,14 @@ pub struct Prefs {
     pub all_agents: bool,
     pub login: Option<LoginItemStatus>,
     pub tailnet: Tailnet,
+    /// Detected direct LAN HTTPS endpoint (e.g. `https://192.168.1.42:47822`).
+    pub lan_url: Option<String>,
+    /// SHA-256 hex fingerprint of the host's self-signed TLS cert.
+    pub cert_fp: Option<String>,
+    /// Display name included in the QR URI.
+    pub host_name: String,
+    /// Current ephemeral QR pairing token (in memory only, shown while active).
+    pub pair_tok: Option<String>,
     /// How the last "Turn on" went, when the user has to do something about it.
     sharing: Sharing,
     /// What "Copy" last copied, so the button can say so.
@@ -98,6 +106,7 @@ static OPEN: AtomicBool = AtomicBool::new(false);
 /// Asking Tailscale now; its CLI can take seconds.
 static ASKING: AtomicBool = AtomicBool::new(false);
 /// How often the open window looks for a finished setup step.
+#[allow(dead_code)]
 const POLL: std::time::Duration = std::time::Duration::from_secs(2);
 
 pub fn is_open() -> bool {
@@ -151,10 +160,18 @@ fn refresh(s: &mut Bar) {
 fn watch(me: rune::AppHandle<Bar>) {
     std::thread::spawn(move || {
         while is_open() {
-            std::thread::sleep(POLL);
+            std::thread::sleep(std::time::Duration::from_secs(1));
             me.update(|s, _| match s.prefs.page {
                 Page::Agents if s.prefs.agents.iter().any(|h| h.untrusted) => refresh_agents(s),
-                Page::Devices if s.prefs.tailnet.broken() => check_tailnet(s),
+                Page::Devices => {
+                    if s.prefs.tailnet.broken() && s.prefs.pair_tok.is_none() {
+                        // Only poll Tailscale every ~2s if no active QR session is ticking.
+                        static TICK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                        if TICK.fetch_add(1, Ordering::Relaxed) % 2 == 0 {
+                            check_tailnet(s);
+                        }
+                    }
+                }
                 _ => {}
             });
         }
@@ -198,7 +215,7 @@ fn share(s: &mut Bar) {
 
 /// A paired phone that can't get through, as far as we know.
 pub fn phone_cut_off(s: &Bar) -> bool {
-    s.prefs.tailnet.broken() && s.store.devices.list().iter().any(|d| !d.revoked)
+    s.prefs.lan_url.is_none() && s.prefs.tailnet.broken() && s.store.devices.list().iter().any(|d| !d.revoked)
 }
 
 pub fn refresh_agents(s: &mut Bar) {
@@ -353,12 +370,16 @@ pub fn scene_tailnet(s: &mut Bar, tailnet: Tailnet) {
     s.prefs.tailnet = tailnet;
 }
 
-/// A paired phone and a pending code, in memory only.
+/// A paired phone and a pending QR pairing session, in memory only.
 fn demo_devices(s: &mut Bar) {
+    s.prefs.host_name = "My Mac".into();
+    s.prefs.lan_url = Some("https://192.168.1.42:47822".into());
+    s.prefs.cert_fp = Some("a1b2c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef0".into());
     s.prefs.tailnet = Tailnet::Ready { url: "https://my-mac.tail1234.ts.net".into() };
     let code = s.store.devices.start_pairing("").code;
     s.store.devices.pair(&code, "iPhone");
-    s.store.devices.start_pairing("");
+    let (tok, _) = s.store.devices.start_ephemeral("");
+    s.prefs.pair_tok = Some(tok);
 }
 
 pub fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
@@ -608,9 +629,9 @@ fn agents(s: &Bar, p: &Palette) -> El {
         })
 }
 
+#[allow(dead_code)]
 fn pair_link(code: &str, url: &str) -> String {
-    // A tailnet URL is `https://` + host name, so this is all the escaping it needs.
-    format!("winktower://pair?code={code}&url={}", url.replace(':', "%3A").replace('/', "%2F"))
+    tower_core::pairing::legacy_pair_link(code, url)
 }
 
 /// A numbered instruction.
@@ -649,46 +670,137 @@ fn copy(text: &str) {
     }
 }
 
+fn transport_pill(label: &str, active: bool, p: &Palette) -> El {
+    let dot = if active { p.green } else { p.dim };
+    row().px(8.0).py(3.0).gap(6.0).radius(999.0).center_y()
+        .fill(if active { p.hover } else { Color::TRANSPARENT })
+        .border(1.0, p.border)
+        .child(el().size(6.0, 6.0).radius(3.0).fill(dot))
+        .child(text(label.to_string()).font(type_::LABEL).color(if active { p.text } else { p.dim }))
+}
+
+fn start_pair(s: &mut Bar) {
+    let (tok, _) = s.store.devices.start_ephemeral("");
+    s.prefs.pair_tok = Some(tok);
+    s.prefs.copied = None;
+    check_tailnet(s);
+}
+
 fn devices(s: &Bar, p: &Palette) -> El {
     let mut page = col().w_full().gap(14.0)
-        .child(hint("A paired phone can approve requests, which lets agents run commands on this Mac. It connects privately, through Tailscale.", p));
+        .child(hint("Pair your iPhone in seconds over Local Wi-Fi (pinned TLS), or add Tailscale to reach this Mac away from home.", p));
     let card = || col().w_full().px(14.0).py(12.0).gap(8.0).radius(10.0).fill(p.card).border(1.0, p.border);
     let mono = |t: &str| col().grow(1.0).min_w(0.0)
         .child(text(t.to_string()).font(type_::LABEL.family(Family::Mono)).color(p.text).w_full().truncate_middle());
 
-    // One step at a time: whatever still stands between the phone and this Mac.
+    let ts_url = match &s.prefs.tailnet {
+        Tailnet::Ready { url } => Some(url.clone()),
+        _ => None,
+    };
+    let lan_url = s.prefs.lan_url.clone();
+    let has_transport = ts_url.is_some() || lan_url.is_some();
+
+    // Transport status pills.
+    page = page.child(
+        row().gap(8.0).center_y()
+            .child(transport_pill(
+                if lan_url.is_some() { "Local Wi-Fi" } else { "Local Wi-Fi unavailable" },
+                lan_url.is_some(),
+                p,
+            ))
+            .child(transport_pill(
+                match &s.prefs.tailnet {
+                    Tailnet::Ready { .. } => "Tailscale",
+                    Tailnet::Checking => "Tailscale…",
+                    _ => "Tailscale off",
+                },
+                ts_url.is_some(),
+                p,
+            ))
+    );
+
+    // Always warn loudly if Funnel puts the daemon on the public internet.
+    if matches!(s.prefs.tailnet, Tailnet::Public) {
+        let cmd = "tailscale funnel --https=443 off".to_string();
+        page = page.child(card()
+            .child(text("Winktower is open to the internet").font(type_::TITLE).color(p.red))
+            .child(hint("Tailscale Funnel is on, so anyone can reach it. Turn this off now, in Terminal:", p))
+            .child(row().w_full().gap(10.0).center_y().child(mono(&cmd)).child(copy_button(s, "copy-funnel", "Copy", cmd, p))));
+    }
+
+    // Active QR pairing card (works on Local Wi-Fi even without Tailscale!).
+    if has_transport {
+        let eph = s.store.devices.ephemeral();
+        if let Some(session) = &eph {
+            if session.used {
+                let who = session.redeemed_by.as_ref().map(|d| d.name.as_str()).unwrap_or("iPhone");
+                page = page.child(card()
+                    .child(row().w_full().gap(12.0).center_y()
+                        .child(el().size(10.0, 10.0).radius(5.0).fill(p.green))
+                        .child(col().grow(1.0).min_w(0.0).gap(2.0)
+                            .child(text("Paired!").font(type_::TITLE).color(p.green))
+                            .child(hint(format!("{who} is now connected to this Mac."), p)))
+                        .child(button("pair-another", "Pair another", p).on_press(start_pair))));
+            } else if chrono::Utc::now() < session.expires_at {
+                if let Some(tok) = &s.prefs.pair_tok {
+                    let host = if s.prefs.host_name.is_empty() {
+                        tower_core::pairing::host_display_name()
+                    } else {
+                        s.prefs.host_name.clone()
+                    };
+                    let link = tower_core::pairing::PairUri::new(
+                        host,
+                        ts_url.clone(),
+                        lan_url.clone(),
+                        tok.clone(),
+                        s.prefs.cert_fp.clone(),
+                    ).encode();
+                    let secs = (session.expires_at - chrono::Utc::now()).num_seconds().max(0);
+                    let timer = format!("{:02}:{:02}", secs / 60, secs % 60);
+                    page = page.child(card()
+                        .child(row().w_full().gap(18.0).center_y()
+                            .child(qr(&link))
+                            .child(col().grow(1.0).min_w(0.0).gap(8.0)
+                                .child(text("Pair iPhone").font(type_::TITLE).color(p.text))
+                                .child(step(1, "Scan this code with your iPhone Camera.", p))
+                                .child(step(2, "Tap the Winktower banner to connect.", p))
+                                .child(hint(format!("Single-use link · expires in {timer}"), p))
+                                .child(row().gap(8.0)
+                                    .child(button("pair-regenerate", "Regenerate", p).on_press(start_pair))
+                                    .child(copy_button(s, "copy-link", "Copy link", link, p).w(96.0))))));
+                }
+            } else {
+                page = page.child(card()
+                    .child(text("Pairing link expired").font(type_::TITLE).color(p.text))
+                    .child(hint("Generate a fresh single-use QR code to pair your iPhone.", p))
+                    .child(row().child(button("pair-device", "Regenerate", p).on_press(start_pair))));
+            }
+        } else {
+            page = page.child(row().child(button("pair-device", "Pair iPhone", p).on_press(start_pair)));
+        }
+    }
+
+    // Optional away-from-home Tailscale setup card (non-blocking when LAN is active).
     let todo = |title: &str, why: &str| card()
         .child(text(title.to_string()).font(type_::TITLE).color(p.text))
         .child(hint(why, p));
     let go = |key: &str, label: &str, args: &'static [&'static str]| row().child(button(key, label, p).on_press(move |_: &mut Bar| launch(args)));
-    let address = match &s.prefs.tailnet {
-        Tailnet::Ready { url } => Some(url.as_str()),
-        _ => None,
-    };
     page = match &s.prefs.tailnet {
-        Tailnet::Ready { .. } => page,
-        Tailnet::Checking => page.child(hint("Checking Tailscale…", p)),
-        Tailnet::Missing => page.child(todo("Get Tailscale", "A free app that links your own devices privately. Install it on this Mac and on your phone, and sign in to the same account on both.")
+        Tailnet::Ready { .. } | Tailnet::Public | Tailnet::Checking => page,
+        Tailnet::Missing => page.child(todo("Away from home? Add Tailscale", "Local Wi-Fi works right away. Install Tailscale on this Mac and your iPhone to answer requests over cellular.")
             .child(go("get-tailscale", "Get Tailscale", &["https://tailscale.com/download"]))),
-        Tailnet::Off => page.child(todo("Tailscale is off", "Your phone can't reach this Mac until it's on. Open it and connect.")
+        Tailnet::Off => page.child(todo("Tailscale is off", "Local Wi-Fi still works. Open Tailscale to enable away-from-home access.")
             .child(go("open-tailscale", "Open Tailscale", &["-a", "Tailscale"]))),
-        Tailnet::SignedOut => page.child(todo("Sign in to Tailscale", "Use the same account here and on your phone.")
+        Tailnet::SignedOut => page.child(todo("Sign in to Tailscale", "Use the same account here and on your phone for away-from-home access.")
             .child(go("open-tailscale", "Open Tailscale", &["-a", "Tailscale"]))),
-        Tailnet::Taken => page.child(todo("Tailscale is sharing something else", "Another app on this Mac already uses its Tailscale address. Stop sharing that first; `tailscale serve status` in Terminal shows what it is.")),
-        Tailnet::Public => {
-            let cmd = "tailscale funnel --https=443 off".to_string();
-            page.child(card()
-                .child(text("Winktower is open to the internet").font(type_::TITLE).color(p.red))
-                .child(hint("Tailscale Funnel is on, so anyone can reach it. They still need a paired phone's key, but turn this off now, in Terminal:", p))
-                .child(row().w_full().gap(10.0).center_y().child(mono(&cmd)).child(copy_button(s, "copy-funnel", "Copy", cmd, p))))
-        }
+        Tailnet::Taken => page.child(todo("Tailscale is sharing something else", "Another app already uses your Tailscale address. Run `tailscale serve status` in Terminal to inspect.")),
         Tailnet::Unshared => {
-            let c = todo("Let your phone reach this Mac", "Only devices in your Tailscale network can connect, and only phones you pair can answer.");
+            let c = todo("Enable away-from-home access", "Share Winktower over your private Tailscale network.");
             page.child(match &s.prefs.sharing {
                 Sharing::Working => c.child(hint("Turning on…", p)),
                 Sharing::Allow(url) => {
                     let url = url.clone();
-                    c.child(hint("Tailscale wants you to allow this once, in your browser. Then press Turn on again.", p))
+                    c.child(hint("Tailscale wants you to allow this once in your browser, then press Turn on again.", p))
                         .child(row().gap(8.0)
                             .child(button("allow-serve", "Allow in Tailscale", p).on_press(move |_: &mut Bar| launch(&[&url])))
                             .child(button("share", "Turn on", p).on_press(share)))
@@ -700,33 +812,6 @@ fn devices(s: &Bar, p: &Palette) -> El {
             })
         }
     };
-
-    if let Some(url) = address {
-        let pairing = s.store.devices.pairing();
-        if let Some(pairing) = &pairing {
-            let link = pair_link(&pairing.code, url);
-            let left = (pairing.expires_at - chrono::Utc::now()).num_minutes() + 1;
-            let (a, b) = pairing.code.split_at(3);
-            page = page.child(card()
-                .child(row().w_full().gap(18.0).center_y()
-                    .child(qr(&link))
-                    .child(col().grow(1.0).min_w(0.0).gap(8.0)
-                        .child(text("Scan with your phone's camera").font(type_::TITLE).color(p.text))
-                        .child(step(1, "On the phone, get Winktower and Tailscale, and turn Tailscale on.", p))
-                        .child(step(2, "Scan, open the link, and press Pair.", p))
-                        .child(hint(format!("Works once, for {left} more min."), p))))
-                .child(divider(p))
-                .child(hint("Or type these in the phone app:", p))
-                .child(row().w_full().gap(10.0).center_y()
-                    .child(text(format!("{a} {b}")).font(type_::TITLE.family(Family::Mono)).color(p.text))
-                    .child(mono(url))
-                    .child(copy_button(s, "copy-link", "Copy link", link, p).w(96.0))));
-        }
-        page = page.child(row().child(button("pair-device", if pairing.is_some() { "New code" } else { "Pair a phone" }, p).on_press(|s: &mut Bar| {
-            s.store.devices.start_pairing("");
-            check_tailnet(s);
-        })));
-    }
 
     let mut list = col().w_full().gap(10.0);
     let paired = s.store.devices.list();

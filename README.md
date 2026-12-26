@@ -23,9 +23,8 @@ analytics.
   notification when one finishes if you like
 - Allow, deny with a reason, answer questions and approve plans
 - Open Claude Code threads in Claude desktop
-- Answer from your phone over your own [Tailscale](https://tailscale.com) network, with an optional
-  Face ID lock; pair one phone with several computers (your Mac plus headless servers/VPS via
-  `towerd`, [setup](apps/mobile/README.md#set-up))
+- Answer from your phone **in 10 seconds on Local Wi-Fi** by scanning a QR code (pinned self-signed TLS, no account or Tailscale required to try it). Add [Tailscale](https://tailscale.com) for zero-config access away from home; pair one phone with several computers (your Mac plus headless servers/VPS via `towerd`)
+- Optional Face ID lock on the phone
 - If Winktower isn't running, agents ask in their own window as usual
 
 | Agent | Requests | Questions and plans | Working and finished |
@@ -61,6 +60,14 @@ saves a `.bak` copy; **Disconnect** removes them. To uninstall, disconnect, run
 Phone app: [join the iPhone beta on TestFlight](https://testflight.apple.com/join/YQkqdFyn), or [build it yourself](apps/mobile/README.md)
 (Android is untested). No Mac yet? It has sample requests to try.
 
+### Quick Start: Pair on Wi-Fi in 10 Seconds
+
+1. Open **Winktower → Settings → Devices** and click **Pair iPhone**.
+2. Scan the QR code with your iPhone camera (or paste the pairing link into the app).
+3. You're connected over **Local Wi-Fi** using **pinned self-signed TLS**—the certificate's SHA-256 fingerprint is transferred out-of-band inside the QR code, so there is no CA, no cloud relay, and no blind trust.
+
+**Away from home?** Install [Tailscale](https://tailscale.com) on both devices and click **Turn on** under *Enable away-from-home access*. The phone prefers **Local Wi-Fi** when reachable and falls back seamlessly to **Tailscale**.
+
 ### Server / VPS (Linux)
 
 Run `towerd` without a window, using prebuilt binaries from [Releases](https://github.com/saadel/winktower/releases)
@@ -68,9 +75,16 @@ Run `towerd` without a window, using prebuilt binaries from [Releases](https://g
 
 ```bash
 cargo install --git https://github.com/saadel/winktower towerd
-tailscale serve --bg http://127.0.0.1:47821
 towerd serve &
 towerd hooks claude --install ~/.claude/settings.json
+towerd pair --name vps
+```
+
+For remote/VPS access over Tailscale (recommended—you can also pass `--no-lan` to disable the LAN TLS port):
+
+```bash
+tailscale serve --bg http://127.0.0.1:47821
+towerd serve --no-lan &
 towerd pair --name vps
 ```
 

@@ -28,12 +28,21 @@ enum Cmd {
         /// Seconds a permission request waits before falling back to the agent's own prompt.
         #[arg(long, default_value_t = 590)]
         approval_timeout: u64,
+        /// Port for the direct LAN HTTPS listener (pinned self-signed TLS).
+        #[arg(long, default_value_t = tower_core::pairing::DEFAULT_LAN_PORT)]
+        lan_port: u16,
+        /// Disable the direct LAN HTTPS listener (Tailscale/loopback only).
+        #[arg(long, default_value_t = false)]
+        no_lan: bool,
     },
-    /// Pair a phone with the running daemon: prints a code and a QR code to scan.
+    /// Pair a phone with the running daemon: prints a QR code, link, and live countdown.
     Pair {
         /// What the phone is called in `/api/devices`.
         #[arg(long, default_value = "")]
         name: String,
+        /// Print the QR code and exit immediately instead of waiting for the phone.
+        #[arg(long, default_value_t = false)]
+        no_wait: bool,
     },
     /// List paired devices on the running daemon.
     Devices,
@@ -78,9 +87,15 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let cli = Cli::parse();
-    match cli.cmd.unwrap_or(Cmd::Serve { approval_timeout: 590 }) {
-        Cmd::Serve { approval_timeout } => serve(&cli.addr, approval_timeout).await,
-        Cmd::Pair { name } => pair(&cli.addr, &name),
+    match cli.cmd.unwrap_or(Cmd::Serve {
+        approval_timeout: 590,
+        lan_port: tower_core::pairing::DEFAULT_LAN_PORT,
+        no_lan: false,
+    }) {
+        Cmd::Serve { approval_timeout, lan_port, no_lan } => {
+            serve(&cli.addr, approval_timeout, (!no_lan).then_some(lan_port)).await
+        }
+        Cmd::Pair { name, no_wait } => pair(&cli.addr, &name, no_wait),
         Cmd::Devices => list_devices(&cli.addr),
         Cmd::Revoke { id } => revoke_device(&cli.addr, &id),
         Cmd::Hooks { agent: AgentArg::Opencode, install: inst, uninstall } => {
@@ -148,12 +163,14 @@ async fn main() -> anyhow::Result<()> {
     }
 }
 
-async fn serve(addr: &str, approval_timeout: u64) -> anyhow::Result<()> {
+async fn serve(addr: &str, approval_timeout: u64, lan_port: Option<u16>) -> anyhow::Result<()> {
     let store = Store::new();
     store.devices.load(&tower_core::data_dir());
     let token_file = tower_core::data_dir().join(tower_core::devices::LOCAL_TOKEN_FILE);
+    let lan_addr = lan_port.map(|port| std::net::SocketAddr::from(([0, 0, 0, 0], port)));
     let cfg = server::Config {
         addr: addr.parse()?,
+        lan_addr,
         approval_timeout: Duration::from_secs(approval_timeout),
         ..Default::default()
     };
@@ -225,24 +242,85 @@ fn revoke_device(addr: &str, id: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Asks the running daemon for a code. The token goes to curl on stdin, never in its arguments.
-fn pair(addr: &str, name: &str) -> anyhow::Result<()> {
-    let body = serde_json::json!({ "name": name }).to_string();
-    let out = api(addr, "POST", "/api/pair/request", Some(&body))?;
-    let reply: serde_json::Value = serde_json::from_slice(&out)?;
-    let code = reply["pairing_code"].as_str().context("no pairing code in the reply")?;
-
+/// Asks the running daemon for an ephemeral QR pairing session (works on Local Wi-Fi and/or Tailscale).
+/// The local API token goes to curl on stdin, never in its arguments.
+fn pair(addr: &str, name: &str, no_wait: bool) -> anyhow::Result<()> {
     use tower_core::tailnet::{self, Tailnet};
-    let url = match tailnet::check_addr(addr) {
-        Tailnet::Ready { url } => url,
-        Tailnet::Unshared => anyhow::bail!("let your tailnet reach Winktower first:\n  sudo tailscale serve --bg http://{addr}"),
-        Tailnet::Public => anyhow::bail!("Tailscale Funnel puts Winktower on the internet: turn it off (`tailscale funnel reset`)"),
-        Tailnet::Taken => anyhow::bail!("`tailscale serve` already shows something else at this computer's address"),
-        other => anyhow::bail!("phones reach this computer through Tailscale, which is {other:?}"),
+    let ts_url = match tailnet::check_addr(addr) {
+        Tailnet::Ready { url } => Some(url),
+        Tailnet::Public => {
+            eprintln!("warning: Tailscale Funnel is on — Winktower is exposed to the internet (`tailscale funnel reset`).");
+            None
+        }
+        _ => None,
     };
-    let link = format!("winktower://pair?code={code}&url={}", url.replace(':', "%3A").replace('/', "%2F"));
-    let qr = qrcode::QrCode::with_error_correction_level(&link, qrcode::EcLevel::L)?;
+
+    // Snapshot existing devices so we can detect when the phone completes the exchange.
+    let before: std::collections::HashSet<String> = api(addr, "GET", "/api/devices", None)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Vec<serde_json::Value>>(&b).ok())
+        .into_iter()
+        .flatten()
+        .filter_map(|d| d["id"].as_str().map(str::to_owned))
+        .collect();
+
+    let body = serde_json::json!({ "name": name, "ts": ts_url }).to_string();
+    let out = api(addr, "POST", "/api/pair/ephemeral", Some(&body))?;
+    let reply: serde_json::Value = serde_json::from_slice(&out)?;
+    let uri = reply["uri"].as_str().context("no pairing uri in the reply")?;
+    let lan = reply["lan"].as_str();
+    let ts = reply["ts"].as_str();
+
+    if ts.is_none() && lan.is_none() {
+        anyhow::bail!(
+            "no reachable transport detected.\nStart `towerd serve` without `--no-lan` for local Wi-Fi, or run:\n  sudo tailscale serve --bg http://{addr}"
+        );
+    }
+
+    let qr = qrcode::QrCode::with_error_correction_level(uri, qrcode::EcLevel::L)?;
     println!("{}", qr.render::<qrcode::render::unicode::Dense1x2>().quiet_zone(true).build());
-    println!("Scan with the phone's camera, or in Winktower enter:\n  code     {} {}\n  address  {url}\nWorks once, for 5 minutes.", &code[..3], &code[3..]);
-    Ok(())
+    println!("Scan with the Winktower app on your phone:");
+    if let Some(l) = lan {
+        println!("  Local Wi-Fi  {l} (pinned TLS)");
+    }
+    if let Some(t) = ts {
+        println!("  Tailscale    {t}");
+    }
+    println!("  Link         {uri}");
+    if let Some(fp) = reply["fp"].as_str() {
+        println!("  Cert SHA-256 {}…{}", &fp[..12.min(fp.len())], &fp[fp.len().saturating_sub(8)..]);
+    }
+    println!();
+
+    if no_wait {
+        println!("Works once, for 3 minutes.");
+        return Ok(());
+    }
+
+    let deadline = std::time::Instant::now() + tower_core::devices::EPHEMERAL_TTL;
+    loop {
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            println!("\rPairing link expired. Run `towerd pair` for a new one.      ");
+            return Ok(());
+        }
+        let secs = deadline.duration_since(now).as_secs();
+        print!("\rWaiting for phone… expires in {:02}:{:02}  (Ctrl-C to cancel)", secs / 60, secs % 60);
+        let _ = std::io::stdout().flush();
+
+        if let Ok(b) = api(addr, "GET", "/api/devices", None) {
+            if let Ok(list) = serde_json::from_slice::<Vec<serde_json::Value>>(&b) {
+                if let Some(new_dev) = list.iter().find(|d| {
+                    d["revoked"] != true
+                        && d["id"].as_str().is_some_and(|id| !before.contains(id))
+                }) {
+                    let dev_name = new_dev["name"].as_str().unwrap_or("Phone");
+                    let dev_id = new_dev["id"].as_str().unwrap_or("?");
+                    println!("\rPaired! {dev_name} ({dev_id})                                  ");
+                    return Ok(());
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
 }

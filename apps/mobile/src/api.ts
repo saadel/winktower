@@ -3,6 +3,8 @@
 import { fetch as streamingFetch } from 'expo/fetch';
 import * as SecureStore from 'expo-secure-store';
 
+import { pinnedFetch } from '../modules/tower-pin';
+import { ParsedPairUri } from './pairing';
 import { decideSample, restartSample, sampleState, watchSample } from './sample';
 
 /** As serialized. (`claude` is only the URL and session-key slug.) */
@@ -84,10 +86,26 @@ export type Decision =
 
 export type Snapshot = { sessions: Session[]; approvals: Approval[] };
 
-export type Creds = { baseUrl: string; token: string; deviceId: string };
+export type Transport = 'lan' | 'ts';
+
+export type Creds = {
+  baseUrl: string;
+  token: string;
+  deviceId: string;
+  name?: string;
+  tsEndpoint?: string;
+  lanEndpoint?: string;
+  certFingerprint?: string;
+};
 
 /** `vps` for https://vps.tail1234.ts.net. */
-export const towerName = (baseUrl: string) => baseUrl.replace(/^https?:\/\//, '').split(/[.:]/)[0];
+export const towerName = (baseUrl: string, displayName?: string) =>
+  displayName?.trim() || baseUrl.replace(/^https?:\/\//, '').split(/[.:]/)[0];
+
+// Track the last working transport per paired host for UI badges.
+const activeTransports = new Map<string, Transport>();
+export const getActiveTransport = (baseUrl: string): Transport | undefined => activeTransports.get(baseUrl);
+export const hasTailscale = (creds: Creds): boolean => Boolean(creds.tsEndpoint || /\.ts\.net/i.test(creds.baseUrl));
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -140,24 +158,123 @@ export function normalizeBaseUrl(input: string): string {
   throw new Error('Use the https://….ts.net address of your computer.');
 }
 
-async function request(to: Pick<Creds, 'baseUrl'> & { token?: string }, path: string, method = 'GET', body?: unknown) {
+const LAN_TIMEOUT_MS = 2500;
+const TS_TIMEOUT_MS = 10_000;
+
+async function httpFetch(
+  endpoint: string,
+  path: string,
+  method: string,
+  headers: Record<string, string>,
+  body: string | undefined,
+  timeoutMs: number,
+  fingerprint?: string,
+): Promise<{ status: number; ok: boolean; body: string }> {
+  if (fingerprint) {
+    return pinnedFetch(endpoint + path, { method, headers, body, fingerprint, timeoutMs });
+  }
   const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(), 10_000);
+  const timer = setTimeout(() => abort.abort(), timeoutMs);
   try {
-    const res = await fetch(to.baseUrl + path, {
-      method,
-      signal: abort.signal,
-      headers: {
-        ...(body ? { 'Content-Type': 'application/json' } : {}),
-        ...(to.token ? { Authorization: `Bearer ${to.token}` } : {}),
-      },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    if (!res.ok) throw new ApiError(res.status, (await res.text()) || `HTTP ${res.status}`);
-    return res.status === 204 ? undefined : await res.json();
+    const res = await fetch(endpoint + path, { method, signal: abort.signal, headers, body });
+    return { status: res.status, ok: res.ok, body: res.status === 204 ? '' : await res.text() };
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function request(to: Partial<Creds> & Pick<Creds, 'baseUrl'>, path: string, method = 'GET', body?: unknown) {
+  const headers: Record<string, string> = {
+    ...(body ? { 'Content-Type': 'application/json' } : {}),
+    ...(to.token ? { Authorization: `Bearer ${to.token}` } : {}),
+  };
+  const encoded = body ? JSON.stringify(body) : undefined;
+
+  const candidates: { transport: Transport; url: string; timeoutMs: number; fp?: string }[] = [];
+  if (to.lanEndpoint && to.certFingerprint) {
+    candidates.push({ transport: 'lan', url: to.lanEndpoint, timeoutMs: LAN_TIMEOUT_MS, fp: to.certFingerprint });
+  }
+  const ts = to.tsEndpoint ?? (!to.lanEndpoint ? to.baseUrl : undefined);
+  if (ts) {
+    candidates.push({ transport: 'ts', url: ts, timeoutMs: TS_TIMEOUT_MS });
+  }
+
+  let lastErr: unknown;
+  for (const c of candidates) {
+    try {
+      const res = await httpFetch(c.url, path, method, headers, encoded, c.timeoutMs, c.fp);
+      activeTransports.set(to.baseUrl, c.transport);
+      if (!res.ok) {
+        let msg = res.body || `HTTP ${res.status}`;
+        try {
+          const parsed = JSON.parse(res.body) as { error?: string };
+          if (parsed?.error) msg = parsed.error;
+        } catch {}
+        throw new ApiError(res.status, msg);
+      }
+      return res.status === 204 || !res.body ? undefined : JSON.parse(res.body);
+    } catch (e) {
+      // Auth/protocol errors come straight from the server; don't mask them by retrying another transport.
+      if (e instanceof ApiError) throw e;
+      lastErr = e;
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('Could not reach computer.');
+}
+
+/** Pair using a v1 QR link (`winktower://pair?v=1&...`): tries Local Wi-Fi (pinned TLS) first, falls back to Tailscale. */
+export async function pairWithUri(uri: Extract<ParsedPairUri, { version: 1 }>, deviceName: string): Promise<void> {
+  const candidates: { transport: Transport; url: string; fp?: string; timeoutMs: number }[] = [];
+  if (uri.lan && uri.fp) {
+    candidates.push({ transport: 'lan', url: uri.lan, fp: uri.fp, timeoutMs: LAN_TIMEOUT_MS });
+  }
+  if (uri.ts) {
+    candidates.push({ transport: 'ts', url: uri.ts, timeoutMs: TS_TIMEOUT_MS });
+  }
+  if (!candidates.length) {
+    throw new Error('This pairing link has no reachable address (missing certificate fingerprint for LAN).');
+  }
+
+  let lastErr: unknown;
+  for (const c of candidates) {
+    try {
+      const res = await httpFetch(
+        c.url,
+        '/pair/exchange',
+        'POST',
+        { 'Content-Type': 'application/json' },
+        JSON.stringify({ tok: uri.tok, name: deviceName }),
+        c.timeoutMs,
+        c.fp,
+      );
+      if (!res.ok) {
+        let msg = res.body || `HTTP ${res.status}`;
+        try {
+          const parsed = JSON.parse(res.body) as { error?: string };
+          if (parsed?.error) msg = parsed.error;
+        } catch {}
+        throw new ApiError(res.status, msg);
+      }
+      const out = JSON.parse(res.body) as { device_id: string; token: string };
+      const baseUrl = uri.ts ?? uri.lan!;
+      activeTransports.set(baseUrl, c.transport);
+      const paired: Creds = {
+        baseUrl,
+        name: uri.name,
+        tsEndpoint: uri.ts,
+        lanEndpoint: uri.lan,
+        certFingerprint: uri.fp,
+        token: out.token,
+        deviceId: out.device_id,
+      };
+      await save([...(isSample() ? [] : await getTowers()).filter((t) => t.baseUrl !== baseUrl), paired]);
+      return;
+    } catch (e) {
+      if (e instanceof ApiError) throw e;
+      lastErr = e;
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('Could not reach that computer on Wi-Fi or Tailscale.');
 }
 
 export async function pair(address: string, code: string, name: string): Promise<void> {
@@ -202,7 +319,7 @@ export async function decide(a: Approval, decision: Decision): Promise<'sent' | 
 export async function setPushToken(expoPushToken: string): Promise<string[]> {
   const all = await getTowers();
   const sent = await Promise.allSettled(all.map((t) => request(t, `/api/devices/${t.deviceId}/push-token`, 'POST', { expo_push_token: expoPushToken })));
-  return all.filter((_, i) => sent[i].status === 'rejected').map((t) => towerName(t.baseUrl));
+  return all.filter((_, i) => sent[i].status === 'rejected').map((t) => towerName(t.baseUrl, t.name));
 }
 
 /** What this phone wants to hear about. The same everywhere. */
@@ -223,7 +340,7 @@ export async function getNotify(): Promise<Notify | undefined> {
 export async function setNotify(notify: Notify): Promise<string[]> {
   const all = await getTowers();
   const sent = await Promise.allSettled(all.map((t) => request(t, `/api/devices/${t.deviceId}/notify`, 'POST', notify)));
-  return all.filter((_, i) => sent[i].status === 'rejected').map((t) => towerName(t.baseUrl));
+  return all.filter((_, i) => sent[i].status === 'rejected').map((t) => towerName(t.baseUrl, t.name));
 }
 
 // The tower sends a keep-alive every 5 s; silence this long means the connection is dead.
@@ -233,15 +350,19 @@ const SILENT_MS = 12_000;
 export async function watchEvents(creds: Creds, onSnapshot: (s: Snapshot) => void, signal: AbortSignal): Promise<void> {
   if (signal.aborted) return;
   if (isSample()) return watchSample(onSnapshot, signal);
+  // Streaming SSE uses Tailscale HTTPS when available; LAN-only hosts return immediately so useTower polls every RETRY_MS.
+  const streamUrl = creds.tsEndpoint ?? (!creds.lanEndpoint ? creds.baseUrl : undefined);
+  if (!streamUrl) return;
   const abort = new AbortController();
   const stop = () => abort.abort();
   signal.addEventListener('abort', stop);
   let timer = setTimeout(stop, SILENT_MS);
   try {
-    const res = await streamingFetch(`${creds.baseUrl}/api/events`, {
+    const res = await streamingFetch(`${streamUrl}/api/events`, {
       headers: { Authorization: `Bearer ${creds.token}` },
       signal: abort.signal,
     });
+    activeTransports.set(creds.baseUrl, 'ts');
     if (!res.ok || !res.body) throw new ApiError(res.status, `HTTP ${res.status}`);
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
