@@ -85,6 +85,8 @@ enum Cmd {
         #[arg(long, default_value = "claude")]
         agent: String,
     },
+    /// Watch active sessions and answer approval requests interactively in the terminal.
+    Watch,
     /// Print, install or remove the hook config for an agent.
     Hooks {
         agent: AgentArg,
@@ -141,6 +143,7 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Revoke { id } => revoke_device(&cli.addr, &id),
         Cmd::Doctor => doctor(&cli.addr),
         Cmd::Test { cmd, agent } => test_approval(&cli.addr, &agent, &cmd),
+        Cmd::Watch => watch(&cli.addr),
         Cmd::Hooks { agent: AgentArg::Opencode, install: inst, uninstall } => {
             let plugin = install::opencode_plugin(&cli.addr);
             let resolve = |p: std::path::PathBuf| {
@@ -277,6 +280,145 @@ fn api(addr: &str, method: &str, path: &str, body: Option<&str>) -> anyhow::Resu
     let out = curl.wait_with_output()?;
     anyhow::ensure!(out.status.success(), "the daemon didn't answer at {addr}: is `towerd serve` running?");
     Ok(out.stdout)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum WatchAction {
+    Allow,
+    AllowAlways,
+    Deny(Option<String>),
+    Expand,
+    Quit,
+    Skip,
+}
+
+const QUICK_DENY: &[&str] = &["Explain first", "Dry run only", "Ask before editing"];
+
+fn parse_watch_action(input: &str, can_always: bool) -> WatchAction {
+    let s = input.trim();
+    match s.to_ascii_lowercase().as_str() {
+        "" | "y" | "yes" => WatchAction::Allow,
+        "a" | "always" if can_always => WatchAction::AllowAlways,
+        "e" | "expand" => WatchAction::Expand,
+        "q" | "quit" => WatchAction::Quit,
+        "n" | "no" => WatchAction::Deny(None),
+        "1" => WatchAction::Deny(Some(QUICK_DENY[0].into())),
+        "2" => WatchAction::Deny(Some(QUICK_DENY[1].into())),
+        "3" => WatchAction::Deny(Some(QUICK_DENY[2].into())),
+        _ => WatchAction::Skip,
+    }
+}
+
+fn format_approval_block(a: &serde_json::Value, color: bool) -> String {
+    let agent = a["agent"].as_str().unwrap_or("agent");
+    let project = a["project"].as_str().unwrap_or("project");
+    let tool = a["tool_name"].as_str().unwrap_or("tool");
+    let summary = a["summary"].as_str().unwrap_or("");
+    let badge = match a["risk"].as_str() {
+        Some("high") if color => " \x1b[31m[HIGH RISK]\x1b[0m",
+        Some("high") => " [HIGH RISK]",
+        Some("medium") if color => " \x1b[33m[MEDIUM]\x1b[0m",
+        Some("medium") => " [MEDIUM]",
+        _ => "",
+    };
+    let head = if color {
+        format!("\x1b[1m{project}\x1b[0m · {agent} · {tool}{badge}")
+    } else {
+        format!("{project} · {agent} · {tool}{badge}")
+    };
+    format!("{head}\n  {summary}")
+}
+
+fn watch(addr: &str) -> anyhow::Result<()> {
+    let color = std::io::stdout().is_terminal();
+    let interactive = std::io::stdin().is_terminal();
+    let mut rev: Option<u64> = None;
+    let mut seen_sessions = String::new();
+    let stdin = std::io::stdin();
+
+    println!("Watching Winktower at http://{addr} (Ctrl-C or q to quit)");
+    loop {
+        let path = match rev {
+            Some(r) => format!("/api/state?since={r}&wait=20"),
+            None => "/api/state".into(),
+        };
+        let raw = api(addr, "GET", &path, None)?;
+        let snap: serde_json::Value = serde_json::from_slice(&raw)?;
+        rev = snap["rev"].as_u64();
+
+        if let Some(sessions) = snap["sessions"].as_array() {
+            let line = sessions
+                .iter()
+                .map(|s| format!("{}({})", s["project"].as_str().unwrap_or("?"), s["state"].as_str().unwrap_or("?")))
+                .collect::<Vec<_>>()
+                .join(", ");
+            if !line.is_empty() && line != seen_sessions {
+                println!("Sessions: {line}");
+                seen_sessions = line;
+            }
+        }
+
+        let Some(approvals) = snap["approvals"].as_array() else { continue };
+        for a in approvals {
+            let Some(id) = a["id"].as_str() else { continue };
+            let can_always = a["always_label"].as_str().is_some_and(|s| !s.is_empty());
+            println!("\n{}", format_approval_block(a, color));
+            if !interactive {
+                continue;
+            }
+            loop {
+                let always_hint = if can_always { " / [a]lways" } else { "" };
+                print!("[y/Enter] allow{always_hint} / [n] deny / [1-3] quick-deny / [e] expand / [q] quit: ");
+                let _ = std::io::stdout().flush();
+                let mut buf = String::new();
+                if stdin.read_line(&mut buf)? == 0 {
+                    return Ok(());
+                }
+                match parse_watch_action(&buf, can_always) {
+                    WatchAction::Allow => {
+                        api(addr, "POST", &format!("/api/approvals/{id}"), Some(r#"{"behavior":"allow"}"#))?;
+                        println!("  -> allowed");
+                        break;
+                    }
+                    WatchAction::AllowAlways => {
+                        api(addr, "POST", &format!("/api/approvals/{id}"), Some(r#"{"behavior":"allow_always"}"#))?;
+                        println!("  -> allowed always");
+                        break;
+                    }
+                    WatchAction::Deny(preset) => {
+                        let msg = match preset {
+                            Some(m) => Some(m),
+                            None => {
+                                print!("  Reason (optional, or 1={} / 2={} / 3={}): ", QUICK_DENY[0], QUICK_DENY[1], QUICK_DENY[2]);
+                                let _ = std::io::stdout().flush();
+                                let mut r = String::new();
+                                stdin.read_line(&mut r)?;
+                                match r.trim() {
+                                    "" => None,
+                                    "1" => Some(QUICK_DENY[0].into()),
+                                    "2" => Some(QUICK_DENY[1].into()),
+                                    "3" => Some(QUICK_DENY[2].into()),
+                                    other => Some(other.to_owned()),
+                                }
+                            }
+                        };
+                        let body = match msg {
+                            Some(m) => serde_json::json!({ "behavior": "deny", "message": m }).to_string(),
+                            None => r#"{"behavior":"deny"}"#.into(),
+                        };
+                        api(addr, "POST", &format!("/api/approvals/{id}"), Some(&body))?;
+                        println!("  -> denied");
+                        break;
+                    }
+                    WatchAction::Expand => {
+                        println!("{}", serde_json::to_string_pretty(&a["tool_input"]).unwrap_or_default());
+                    }
+                    WatchAction::Quit => return Ok(()),
+                    WatchAction::Skip => continue,
+                }
+            }
+        }
+    }
 }
 
 fn test_hook_payload(cmd: &str) -> serde_json::Value {
@@ -673,5 +815,31 @@ mod tests {
             "Denied (reason: Dry run only)"
         );
         assert!(format_test_decision(&serde_json::json!({})).contains("ask"));
+    }
+
+    #[test]
+    fn watch_formats_and_parses_actions() {
+        let a = serde_json::json!({
+            "project": "web",
+            "agent": "claude",
+            "tool_name": "Bash",
+            "risk": "high",
+            "summary": "rm -rf ./build",
+        });
+        let plain = format_approval_block(&a, false);
+        assert!(plain.contains("[HIGH RISK]"));
+        assert!(plain.contains("rm -rf ./build"));
+        assert!(format_approval_block(&a, true).contains("\x1b[31m"));
+
+        assert_eq!(parse_watch_action("", false), WatchAction::Allow);
+        assert_eq!(parse_watch_action("y\n", false), WatchAction::Allow);
+        assert_eq!(parse_watch_action("a", false), WatchAction::Skip);
+        assert_eq!(parse_watch_action("a", true), WatchAction::AllowAlways);
+        assert_eq!(parse_watch_action("n", true), WatchAction::Deny(None));
+        assert_eq!(parse_watch_action("1", false), WatchAction::Deny(Some("Explain first".into())));
+        assert_eq!(parse_watch_action("2", false), WatchAction::Deny(Some("Dry run only".into())));
+        assert_eq!(parse_watch_action("3", false), WatchAction::Deny(Some("Ask before editing".into())));
+        assert_eq!(parse_watch_action("e", false), WatchAction::Expand);
+        assert_eq!(parse_watch_action("q", false), WatchAction::Quit);
     }
 }

@@ -4,7 +4,10 @@
 
 <p align="center"><strong>See what your coding agents are doing and answer them from your menu bar, terminal, or any phone.</strong></p>
 
+<p align="center"><a href="https://saadel.dev/winktower">saadel.dev/winktower</a></p>
+
 <p align="center">
+  <a href="https://github.com/saadel/winktower/releases/latest"><img src="https://img.shields.io/github/v/release/saadel/winktower" alt="Latest release" /></a>
   <a href="https://github.com/saadel/winktower/actions/workflows/ci.yml"><img src="https://github.com/saadel/winktower/actions/workflows/ci.yml/badge.svg" alt="CI status" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></a>
 </p>
@@ -24,13 +27,13 @@ analytics.
 
 | Agent | Permissions | Questions | Plans | Sessions |
 |---|:---:|:---:|:---:|:---:|
-| **Claude Code** | Yes | Yes | Yes | Yes |
-| **Codex** | Yes *(trust hooks once)* | No | No | Yes |
-| **OpenCode** | Yes | No | No | Yes |
-| **Cursor** | Yes | No | No | Yes |
-| **GitHub Copilot CLI** | Yes | No | No | Yes |
-| **Antigravity** | Yes | No | No | No |
-| **Hermes** | Yes | No | No | Yes |
+| **Claude Code** | ✓ | ✓ | ✓ | ✓ |
+| **Codex** | ✓ *(trust hooks once)* | — | — | ✓ |
+| **OpenCode** | ✓ | — | — | ✓ |
+| **Cursor** | ✓ | — | — | ✓ |
+| **GitHub Copilot CLI** | ✓ | — | — | ✓ |
+| **Antigravity** | ✓ | — | — | — |
+| **Hermes** | ✓ | — | — | ✓ |
 
 If Winktower isn't running, agents fall back to their own terminal prompt as usual.
 
@@ -67,6 +70,7 @@ Downloads the latest `x86_64` or `arm64` binary into `~/.local/bin/towerd` and i
 curl -fsSL https://raw.githubusercontent.com/saadel/winktower/main/scripts/install.sh | sh
 towerd connect --all    # wire Claude Code, Codex, OpenCode, Cursor, Copilot, Antigravity, Hermes
 towerd pair --qr        # prints a terminal QR code (Browser PWA or --ios)
+towerd watch            # answer approvals interactively right in SSH/tmux
 towerd test             # sends a simulated approval so you can test Allow/Deny end-to-end
 towerd doctor           # verifies daemon, network, devices, hooks, and systemd
 ```
@@ -87,9 +91,10 @@ user `PATH`:
 
 ```powershell
 irm https://raw.githubusercontent.com/saadel/winktower/main/scripts/install.ps1 | iex
-towerd serve            # start the local daemon + Browser PWA
+Start-Process -WindowStyle Hidden towerd -ArgumentList serve
 towerd connect --all    # wire your coding agents
 towerd pair --qr        # prints a terminal QR code for your phone
+towerd watch            # answer approvals interactively in PowerShell
 towerd test             # sends a simulated approval request
 ```
 
