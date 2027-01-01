@@ -108,8 +108,8 @@ Open **Settings → Devices** on Mac (or run `towerd pair --qr` on Linux/Windows
 | **iOS App** *(TestFlight)* | Native iOS, Face ID lock | [Join TestFlight](https://testflight.apple.com/join/YQkqdFyn) → scan the `winktower://pair` QR with Camera. Uses **pinned self-signed TLS** (`fp` SHA-256 verified out-of-band). |
 
 High-risk commands (`rm -rf`, `sudo`, `git push --force`, `DROP TABLE`, `.env`, `~/.ssh`) carry a
-subtle warning badge, and the Deny drawer includes one-tap chips (*Explain first*, *Dry run only*,
-*Ask before editing*) for fast mobile triage.
+subtle warning badge in the panel and browser PWA, and their Deny drawer includes one-tap chips
+(*Explain first*, *Dry run only*, *Ask before editing*) for fast triage.
 
 **Away from home?** Install [Tailscale](https://tailscale.com) on your computer and phone for
 CA-trusted HTTPS with zero browser certificate warning; the iOS app prefers Local Wi-Fi when

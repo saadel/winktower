@@ -725,6 +725,7 @@ pub const SCENES: &[(&str, fn(&mut Bar))] = &[
         s.snap.approvals.truncate(1);
         let a = &mut s.snap.approvals[0];
         a.tool_name = "AskUserQuestion".into();
+        a.risk = tower_core::model::Risk::Normal;
         a.tool_input = serde_json::json!({ "questions": [
             { "question": "Which database should the new service use?", "options": [
                 { "label": "Postgres (Recommended)", "description": "Already running for the main app, so nothing new to operate" },
