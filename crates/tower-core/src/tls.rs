@@ -40,7 +40,7 @@ impl HostCert {
         let certified = rcgen::generate_simple_self_signed(names.clone())
             .context("generating self-signed TLS certificate")?;
         let cert_pem = certified.cert.pem();
-        let key_pem = certified.key_pair.serialize_pem();
+        let key_pem = certified.signing_key.serialize_pem();
         let cert_der = certified.cert.der().to_vec();
         let fingerprint = fingerprint_sha256(&cert_der);
         Ok(Self { cert_pem, key_pem, cert_der, fingerprint, sans: names })
